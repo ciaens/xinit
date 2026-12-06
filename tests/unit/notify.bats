@@ -278,7 +278,10 @@ MAX_RESTARTS=10"
   printf '%s\n' "tomcat10.service: Failed with result 'oom-kill'." >"$BATS_TEST_TMPDIR/journal"
   FAKE_JOURNAL_UNIT="$BATS_TEST_TMPDIR/journal" run "$XINIT" notify crash
   [ "$status" -eq 0 ]
-  [ "$(hook 1 'd["event"], d["oom"], d["status"], d["checks"], d["report"], d["summary"]')" = "('crash', True, 'crit', [], None, '')" ]
+  [ "$(hook 1 'd["event"], d["oom"], d["status"], d["checks"]')" = "('crash', True, 'crit', [])" ]
+  # With where the report of the crash is, and its summary.
+  [ "$(hook 1 'd["report"]')" = "$STATE_DIR/reports/report-20270115T080000Z.tar.gz" ]
+  [ "$(hook 1 'd["summary"].splitlines()[4]')" = "Cause: tomcat10.service stopped unexpectedly: Failed with result 'oom-kill'." ]
   FAKE_JOURNAL_UNIT="$BATS_TEST_TMPDIR/journal" run "$XINIT" notify crash
   [ "$(hooks)" = 1 ]
   FAKE_HOOK_CODE=500 XINIT_TEST_NOW=$((NOW + 3600)) run "$XINIT" notify crash
@@ -663,6 +666,60 @@ MAIL_ATTACH_MAX=0"
   [ "$(mail_header 2 Subject)" = "[xinit] default on wiki1.example.org: XWiki crashed" ]
 }
 
+@test "S-NOTIFY-09 notify: a crash is mailed with a report of what is left, without thread dumps" {
+  local report="$STATE_DIR/reports/report-20270115T080000Z.tar.gz"
+  conf <<<"MAIL=admin@example.org"
+  printf '%s\n' "tomcat10.service: Main process exited, code=killed, status=9/KILL" \
+    "tomcat10.service: Failed with result 'signal'." >"$BATS_TEST_TMPDIR/journal"
+  FAKE_JOURNAL_UNIT="$BATS_TEST_TMPDIR/journal" run "$XINIT" notify crash
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$report")" = 600 ]
+  mail 1 | grep -qxF "Report: $report (attached)"
+  mail_attachment 1 "$BATS_TEST_TMPDIR/attached.tar.gz"
+  cmp "$report" "$BATS_TEST_TMPDIR/attached.tar.gz"
+  # The JVM that crashed is gone, and the one that starts has nothing to tell: none is asked.
+  tar -tzf "$report" >"$BATS_TEST_TMPDIR/list"
+  grep -q "/summary.txt$" "$BATS_TEST_TMPDIR/list"
+  grep -q "/journal.txt$" "$BATS_TEST_TMPDIR/list"
+  run ! grep -q "/threads" "$BATS_TEST_TMPDIR/list"
+  [ -z "$(calls kill)" ]
+  [ -z "$(calls sleep)" ]
+  tar -xzOf "$report" --wildcards '*/summary.txt' |
+    grep -qxF "Cause: tomcat10.service stopped unexpectedly: Failed with result 'signal'."
+  tar -xzOf "$report" --wildcards '*/journal.txt' | grep -q "Main process exited, code=killed"
+}
+
+@test "S-NOTIFY-09 notify: an XWiki that crashes again and again gives one report per NOTIFY_REPEAT" {
+  reports() { find "$STATE_DIR/reports" -name 'report-*.tar.gz' | wc -l; }
+  # Also when nothing is sent: the report is what tells of the crash later.
+  run "$XINIT" notify crash
+  [ "$status" -eq 0 ]
+  [ "$(reports)" = 1 ]
+  [ "$(calls logger | grep -cF -- "-- instance default: report stored in $STATE_DIR/reports/")" = 1 ]
+  XINIT_TEST_NOW=$((NOW + 60)) run "$XINIT" notify crash
+  [ "$status" -eq 0 ]
+  XINIT_TEST_NOW=$((NOW + 3599)) run "$XINIT" notify crash
+  [ "$(reports)" = 1 ]
+  [ "$(fields crash)" = 3 ]
+  XINIT_TEST_NOW=$((NOW + 3600)) run "$XINIT" notify crash
+  [ "$(reports)" = 2 ]
+  conf <<<"NOTIFY_REPEAT=0"
+  XINIT_TEST_NOW=$((NOW + 3601)) run "$XINIT" notify crash
+  [ "$(reports)" = 3 ]
+}
+
+@test "notify: a crash whose report cannot be built is notified all the same" {
+  conf <<<"MAIL=admin@example.org
+REPORT_KEEP=0"
+  run "$XINIT" notify crash
+  [ "$status" -eq 0 ]
+  [ "$(mails)" = 1 ]
+  [ "$(mail_header 1 Subject)" = "[xinit] default on wiki1.example.org: XWiki crashed" ]
+  run ! grep -q "Content-Disposition" "$FAKEBIN/mail-1.eml"
+  [ ! -e "$STATE_DIR/reports" ]
+  [ "$(calls logger | grep -cF -- "-- instance default: no report: REPORT_KEEP ")" = 1 ]
+}
+
 @test "S-NOTIFY-09 notify: a crash that cannot be mailed exits 3, with its line in the system log" {
   conf <<<"MAIL=admin@example.org"
   FAKE_SMTP_EXIT=7 run "$XINIT" notify crash
@@ -678,6 +735,8 @@ MAIL_ATTACH_MAX=0"
   [ "$status" -eq 0 ]
   run "$XINIT" notify crash
   [ "$(mails)" = 2 ]
+  # Nor does it build a report at each crash, for another user to store.
+  run ! grep -q "Content-Disposition" "$FAKEBIN/mail-2.eml"
   [ -z "$(ls -A "$XINIT_STATE_DIR")" ]
 }
 

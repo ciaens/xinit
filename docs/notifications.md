@@ -10,7 +10,7 @@ credentials file for a webhook, it is also a request to that URL.
 | `restart` | `xinit watch` | XWiki was restarted, or the restart failed | yes |
 | `flapping` | `xinit watch` | `MAX_RESTARTS` restarts did not help: no more restart until a healthy run | yes |
 | `cannot-check` | `xinit watch` | the checks of `ACT_ON` could not tell for `RESTART_AFTER` runs in a row | yes |
-| `crash` | `xinit notify crash`, from the unit of XWiki | XWiki stopped without being asked to | no |
+| `crash` | `xinit notify crash`, from the unit of XWiki | XWiki stopped without being asked to | yes, without thread dumps |
 | `maintenance` | `xinit watch` | a maintenance lasts | no |
 | `report` | `xinit report --send` | someone asks for a report to be sent | yes |
 
@@ -18,6 +18,12 @@ credentials file for a webhook, it is also a request to that URL.
   check): xinit does not restart XWiki for it, and no longer knows how XWiki is. It is notified
   once, until a run finds XWiki healthy, and not during a maintenance. The mail holds what the
   resolver of the host answers.
+- `crash`: the entry in the system log is written at once. The checks then run and a report
+  is built, which takes some seconds: the mail and the request to the webhook come after. The
+  report has no thread dump, since the JVM that crashed is gone. There is one report per
+  `NOTIFY_REPEAT`, also when no mail and no webhook is set: an XWiki that crashes again and
+  again does not fill the disk. A report that cannot be built stops nothing: the system log
+  says why, and the crash is notified without it.
 - `maintenance`: the first reminder comes when the maintenance has lasted `MAINT_REMINDER_AFTER`
   (two hours), the next ones every `MAINT_REMINDER` (one hour). `MAINT_REMINDER=0` turns them
   off. A maintenance of the default two hours ends before the first reminder: only a longer one,

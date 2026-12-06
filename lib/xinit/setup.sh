@@ -32,6 +32,8 @@
 #   - xinit-warmup@<instance>.service: the first requests after each start of XWiki, which the
 #     drop-in starts;
 #   - the credentials file of the db check, from XWiki's own configuration;
+#   - with PROM_TEXTFILE_DIR, a link there to the metrics, which the job writes in a directory of
+#     its own;
 #   - a manifest of all this, which `xinit setup --undo` removes.
 
 # JVM options to add to the unit that runs XWiki, as -Xmx2g or a Java agent.
@@ -48,6 +50,16 @@ declare -ga XINIT_SETUP_PATH=() XINIT_SETUP_CONTENT=() XINIT_SETUP_MODE=() XINIT
 declare -ga XINIT_SETUP_SECRET=() XINIT_SETUP_CHANGE=()
 # The units to enable, the commands to run, and what the administrator has to know.
 declare -ga XINIT_SETUP_ENABLE=() XINIT_SETUP_COMMANDS=() XINIT_SETUP_WARNINGS=()
+# The links: where each is, what it leads to, and what becomes of it (create, update, unchanged,
+# remove).
+declare -ga XINIT_SETUP_LINK=() XINIT_SETUP_LINK_TARGET=() XINIT_SETUP_LINK_CHANGE=()
+# Where the periodic job writes its metrics: a directory of its own, which systemd creates
+# (CacheDirectory=). It is not root, and cannot write where the collector reads.
+XINIT_SETUP_CACHE_DIR=/var/cache/xinit
+# true: the job has to run once before the link to its metrics is made.
+XINIT_SETUP_FIRST_RUN=false
+# What _xinit_setup_user_may found: true when everyone may.
+XINIT_SETUP_FOR_ALL=false
 
 # _xinit_setup_file <path> <mode> <owner, or empty for root> <secret: 0|1> <content>: add a file
 # to the plan.
@@ -210,11 +222,131 @@ _xinit_setup_jvm_options() {
   XINIT_SETUP_JVM="Environment=\"JDK_JAVA_OPTIONS=${options//%/"$percent"}\""
 }
 
+# _xinit_setup_root_dir <path>: a directory that root alone can write in: the only kind where
+# root makes or removes a link.
+_xinit_setup_root_dir() {
+  local info
+  [ -d "$1" ] || return 1
+  info="$(stat -L -c '%u %a' -- "$1" 2>/dev/null)" || return 1
+  [[ "$info" =~ ^0\ [0-7]?[0-7][0145][0145]$ ]]
+}
+
+# _xinit_setup_metrics_target: print the file the job writes its metrics in.
+_xinit_setup_metrics_target() {
+  printf '%s/xinit-%s.prom\n' "$XINIT_SETUP_CACHE_DIR" "$XINIT_INSTANCE"
+}
+
+# _xinit_setup_metrics_link: with PROM_TEXTFILE_DIR, add to the plan the link that gives the
+# collector the metrics of the job. Root makes it in a directory of its own only: for another
+# one, a warning says how.
+_xinit_setup_metrics_link() {
+  local dir="${XINIT_METRICS[DIR]-}" target link current change
+  [ -n "$dir" ] && [ "$dir" != "$XINIT_SETUP_CACHE_DIR" ] || return 0
+  target="$(_xinit_setup_metrics_target)"
+  link="$dir/xinit-$XINIT_INSTANCE.prom"
+  if ! _xinit_setup_root_dir "$dir"; then
+    XINIT_SETUP_WARNINGS+=("PROM_TEXTFILE_DIR is not a directory that root alone can write in: no link is made there. The periodic job writes its metrics in $target: give them to the collector with: ln -s $target $link")
+    return 0
+  fi
+  if [ -L "$link" ]; then
+    current="$(readlink -- "$link" 2>/dev/null)" || current=""
+    if [ "$current" = "$target" ]; then change=unchanged; else change=update; fi
+  elif [ -f "$link" ]; then
+    # What xinit watch wrote there when root ran it, before this setup: the link takes its place.
+    change=update
+  elif [ -e "$link" ]; then
+    XINIT_SETUP_WARNINGS+=("$link is not a file: it is left as it is. The periodic job writes its metrics in $target")
+    return 0
+  else
+    change=create
+  fi
+  XINIT_SETUP_LINK+=("$link")
+  XINIT_SETUP_LINK_TARGET+=("$target")
+  XINIT_SETUP_LINK_CHANGE+=("$change")
+  # A link to nothing is an error for the collector: the job runs once first.
+  if [ "$change" != unchanged ] && [ ! -e "${XINIT_ROOT:-}$target" ]; then
+    XINIT_SETUP_FIRST_RUN=true
+  fi
+}
+
+# _xinit_setup_old_link <path>: add to the plan, to be removed, a link that the manifest lists.
+# Only a link that setup made is: by its name, to the metrics of this instance. A manifest is
+# never a way to remove something else. Root removes nothing in a directory that is not its own.
+_xinit_setup_old_link() {
+  local path="$1" target
+  target="$(_xinit_setup_metrics_target)"
+  case "$path" in
+    *..*) return 0 ;;
+    /*"/xinit-$XINIT_INSTANCE.prom") ;;
+    *) return 0 ;;
+  esac
+  if ! _xinit_setup_root_dir "${path%/*}"; then
+    [ ! -d "${path%/*}" ] ||
+      XINIT_SETUP_WARNINGS+=("${path%/*} is no longer a directory that root alone can write in: the link to the metrics is left there. Remove it with: rm $path")
+    return 0
+  fi
+  [ -L "$path" ] && [ "$(readlink -- "$path" 2>/dev/null)" = "$target" ] || return 0
+  XINIT_SETUP_LINK+=("$path")
+  XINIT_SETUP_LINK_TARGET+=("$target")
+  XINIT_SETUP_LINK_CHANGE+=(remove)
+}
+
+# _xinit_setup_user_may <r|x> <path>: the user of the periodic job may read this file, or enter
+# this directory, going by its owner, its group and its mode. Sets XINIT_SETUP_FOR_ALL to true
+# when everyone may. A path that cannot be looked at is taken as fine: there is nothing to tell.
+_xinit_setup_user_may() {
+  local bit=4 info owner group mode user="$XINIT_SERVICE_USER"
+  XINIT_SETUP_FOR_ALL=false
+  [ "$1" = r ] || bit=1
+  info="$(stat -L -c '%U %G %a' -- "$2" 2>/dev/null)" || return 0
+  read -r owner group mode < <(printf '%s\n' "$info") || return 0
+  [[ "$mode" =~ ^[0-7]{3,4}$ ]] || return 0
+  mode=$((8#$mode))
+  [ $((mode & bit)) -eq 0 ] || XINIT_SETUP_FOR_ALL=true
+  if [ "$owner" = "$user" ]; then
+    [ $(((mode >> 6) & bit)) -ne 0 ]
+  elif [[ " $user $XINIT_SETUP_GROUPS " == *" $group "* ]]; then
+    [ $(((mode >> 3) & bit)) -ne 0 ]
+  else
+    [ $((mode & bit)) -ne 0 ]
+  fi
+}
+
+# _xinit_setup_secret_file <path>: warn when the periodic job cannot read a credentials file of
+# the notifications, or when everyone can. The file is the administrator's: setup changes
+# nothing of it.
+_xinit_setup_secret_file() {
+  local file="$1" dir user="$XINIT_SERVICE_USER" n prepared=false
+  [[ "$file" == /* ]] && [ -f "$file" ] || return 0
+  dir="${file%/*}"
+  # Setup itself opens to the job the directory it writes a credentials file in.
+  for n in "${!XINIT_SETUP_PATH[@]}"; do
+    [ -z "${XINIT_SETUP_OWNER[$n]}" ] || [ "${XINIT_SETUP_PATH[$n]%/*}" != "$dir" ] || prepared=true
+  done
+  if [ "$prepared" = false ] && ! _xinit_setup_user_may x "${dir:-/}"; then
+    XINIT_SETUP_WARNINGS+=("the user $user cannot read $file, which the periodic job needs: it cannot enter $dir. Let its group in: chgrp $user $dir && chmod g+x $dir")
+    return 0
+  fi
+  if ! _xinit_setup_user_may r "$file"; then
+    XINIT_SETUP_WARNINGS+=("the user $user cannot read $file, which the periodic job needs. Give it to that user: chown $user $file")
+  elif [ "$XINIT_SETUP_FOR_ALL" = true ]; then
+    XINIT_SETUP_WARNINGS+=("everyone can read $file, which holds a secret. Close it: chmod o= $file")
+  fi
+}
+
+# _xinit_setup_notify_files: look at the credentials files of the notifications: the login to
+# the mail server and the webhook.
+_xinit_setup_notify_files() {
+  local conf="${XINIT_CONF_DIR:-/etc/xinit}"
+  _xinit_setup_secret_file "${XINIT_CFG[MAIL_SMTP_NETRC]:-$conf/credentials/smtp.netrc}"
+  _xinit_setup_secret_file "${XINIT_CFG[WEBHOOK_CREDENTIALS]:-$conf/credentials/webhook}"
+}
+
 # _xinit_setup_plan: fill the plan for this instance.
 _xinit_setup_plan() {
   local root="${XINIT_ROOT:-}" i="$XINIT_INSTANCE" unit="${XINIT_LAYOUT[UNIT]}"
   local systemd="$root/etc/systemd/system" self="$XINIT_SELF" user="$XINIT_SERVICE_USER"
-  local state run state_name run_name groups sandbox jvm warmup_timeout
+  local state run state_name run_name groups sandbox jvm warmup_timeout metrics="" cache=""
   local header="# Written by 'xinit setup' for the instance $i. Removed by 'xinit setup --undo'."
   state="$(_xinit_instance_dir STATE_DIR)"
   run="$(_xinit_instance_dir RUN_DIR)"
@@ -236,6 +368,15 @@ _xinit_setup_plan() {
   jvm="$XINIT_SETUP_JVM"
   warmup_timeout="$(xinit_duration_seconds "${XINIT_CFG[WARMUP_TIMEOUT]-}")" ||
     xinit_die "WARMUP_TIMEOUT is not a duration: ${XINIT_CFG[WARMUP_TIMEOUT]-}"
+  xinit_metrics_config || xinit_die "${XINIT_METRICS[ERROR]}"
+  if [ -n "${XINIT_METRICS[DIR]}" ]; then
+    metrics=" -o PROM_TEXTFILE_DIR=$XINIT_SETUP_CACHE_DIR"
+    cache="
+# The metrics: the job cannot write where the collector reads. It writes them here, in a
+# directory of its own, and a link gives them to the collector.
+CacheDirectory=${XINIT_SETUP_CACHE_DIR#/var/cache/}
+CacheDirectoryMode=0755"
+  fi
 
   _xinit_setup_file "$root/etc/sysusers.d/xinit.conf" 0644 "" 0 \
     "# Written by 'xinit setup'. Removed by 'xinit setup --undo'.
@@ -263,7 +404,7 @@ Type=oneshot
 User=$user
 Group=$user
 SupplementaryGroups=$groups
-ExecStart=$self -i $i watch
+ExecStart=$self -i $i$metrics watch
 # What a run does is in the journal (journalctl -t xinit), and its results in the state.
 StandardOutput=null
 TimeoutStartSec=15min
@@ -271,7 +412,7 @@ StateDirectory=$state_name $state_name/$i
 StateDirectoryMode=0700
 RuntimeDirectory=$run_name/$i
 RuntimeDirectoryMode=0700
-RuntimeDirectoryPreserve=yes
+RuntimeDirectoryPreserve=yes$cache
 $sandbox"
 
   _xinit_setup_file "$systemd/xinit-watch@$i.timer" 0644 "" 0 \
@@ -322,7 +463,9 @@ User=$user
 Group=$user
 SupplementaryGroups=$groups
 ExecStart=$self -i $i notify crash
-# It remembers what it notified, not to say it again and again.
+# The checks and the report of the crash take time, and a server that does not answer more.
+TimeoutStartSec=5min
+# It remembers what it notified, not to say it again and again, and stores its report.
 StateDirectory=$state_name $state_name/$i
 StateDirectoryMode=0700
 $sandbox"
@@ -344,6 +487,8 @@ TimeoutStartSec=$((warmup_timeout + 60))
 $sandbox"
 
   _xinit_setup_credentials
+  _xinit_setup_notify_files
+  _xinit_setup_metrics_link
   _xinit_setup_check_self
   XINIT_SETUP_ENABLE=("xinit-act@$i.path" "xinit-watch@$i.timer")
 }
@@ -373,6 +518,14 @@ _xinit_setup_print() {
     for n in "${!XINIT_SETUP_PATH[@]}"; do
       printf '%s{"path":%s,"change":"%s"}' "$sep" \
         "$(xinit_json_string "${XINIT_SETUP_PATH[$n]#"${XINIT_ROOT:-}"}")" "${XINIT_SETUP_CHANGE[$n]}"
+      sep=","
+    done
+    printf '],"links":['
+    sep=""
+    for n in "${!XINIT_SETUP_LINK[@]}"; do
+      printf '%s{"path":%s,"target":%s,"change":"%s"}' "$sep" \
+        "$(xinit_json_string "${XINIT_SETUP_LINK[$n]}")" \
+        "$(xinit_json_string "${XINIT_SETUP_LINK_TARGET[$n]}")" "${XINIT_SETUP_LINK_CHANGE[$n]}"
       sep=","
     done
     printf '],"commands":['
@@ -406,6 +559,10 @@ _xinit_setup_print() {
         ;;
     esac
   done
+  for n in "${!XINIT_SETUP_LINK[@]}"; do
+    printf '%s: %s -> %s\n' "${XINIT_SETUP_LINK_CHANGE[$n]}" "${XINIT_SETUP_LINK[$n]}" \
+      "${XINIT_SETUP_LINK_TARGET[$n]}"
+  done
   for item in "${XINIT_SETUP_COMMANDS[@]}"; do
     printf 'run: %s\n' "$item"
   done
@@ -437,7 +594,7 @@ _xinit_setup_run() {
 
 # _xinit_setup_do: carry the plan out.
 _xinit_setup_do() {
-  local n manifest path run lines=() user="$XINIT_SERVICE_USER"
+  local n manifest path run lines=() user="$XINIT_SERVICE_USER" i="$XINIT_INSTANCE"
   manifest="$(_xinit_setup_manifest)"
   # The manifest first: whatever happens next, --undo knows what to remove.
   for n in "${!XINIT_SETUP_PATH[@]}"; do
@@ -446,9 +603,15 @@ _xinit_setup_do() {
   for path in "${XINIT_SETUP_ENABLE[@]}"; do
     lines+=("unit $path")
   done
+  for n in "${!XINIT_SETUP_LINK[@]}"; do
+    [ "${XINIT_SETUP_LINK_CHANGE[$n]}" = remove ] || lines+=("link ${XINIT_SETUP_LINK[$n]}")
+  done
   # What this setup no longer writes goes first: it is still in the old manifest until then.
   for n in "${!XINIT_SETUP_PATH[@]}"; do
     [ "${XINIT_SETUP_CHANGE[$n]}" != remove ] || _xinit_setup_remove "${XINIT_SETUP_PATH[$n]}"
+  done
+  for n in "${!XINIT_SETUP_LINK[@]}"; do
+    [ "${XINIT_SETUP_LINK_CHANGE[$n]}" != remove ] || _xinit_setup_remove "${XINIT_SETUP_LINK[$n]}"
   done
   mkdir -p -- "${manifest%/*}" && printf '%s\n' "${lines[@]}" >"$manifest" ||
     xinit_die "setup: cannot write $manifest"
@@ -473,6 +636,20 @@ _xinit_setup_do() {
   [ ! -d "$run" ] || chmod 0755 -- "$run" || xinit_die "setup: cannot open $run to the job"
   _xinit_setup_run systemctl daemon-reload
   _xinit_setup_run systemctl enable --now "${XINIT_SETUP_ENABLE[@]}"
+  # The run that writes the metrics the link leads to. The timer may have started it already:
+  # this then waits for that one. How the run ends is the job's to tell, not setup's.
+  [ "$XINIT_SETUP_FIRST_RUN" = false ] ||
+    systemctl start "xinit-watch@$i.service" >/dev/null 2>&1 || true
+  for n in "${!XINIT_SETUP_LINK[@]}"; do
+    case "${XINIT_SETUP_LINK_CHANGE[$n]}" in
+      create | update)
+        ln -sfn -- "${XINIT_SETUP_LINK_TARGET[$n]}" "${XINIT_SETUP_LINK[$n]}" ||
+          xinit_die "setup: cannot make the link ${XINIT_SETUP_LINK[$n]}"
+        [ -e "${XINIT_ROOT:-}${XINIT_SETUP_LINK_TARGET[$n]}" ] ||
+          XINIT_SETUP_WARNINGS+=("the periodic job has written no metrics yet in ${XINIT_SETUP_LINK_TARGET[$n]}: see 'journalctl -u xinit-watch@$i.service'")
+        ;;
+    esac
+  done
 }
 
 # _xinit_setup_manifest_trusted <manifest>: it says what to remove, so only root may have written
@@ -518,6 +695,13 @@ _xinit_setup_stale() {
   [ -f "$manifest" ] || return 0
   _xinit_setup_manifest_trusted "$manifest"
   while read -r kind path; do
+    if [ "$kind" = link ]; then
+      for planned in "${XINIT_SETUP_LINK[@]}"; do
+        [ "$planned" != "$path" ] || continue 2
+      done
+      _xinit_setup_old_link "$path"
+      continue
+    fi
     [ "$kind" = file ] && [ -e "$path" ] || continue
     for planned in "${XINIT_SETUP_PATH[@]}"; do
       [ "$planned" != "$path" ] || continue 2
@@ -547,6 +731,7 @@ _xinit_setup_undo_plan() {
         XINIT_SETUP_SECRET+=(0)
         if [ -e "$path" ]; then XINIT_SETUP_CHANGE+=(remove); else XINIT_SETUP_CHANGE+=(unchanged); fi
         ;;
+      link) _xinit_setup_old_link "$path" ;;
     esac
   done <"$manifest"
   return 0
@@ -562,6 +747,9 @@ _xinit_setup_undo_do() {
     "xinit-warmup@$i.service" >/dev/null 2>&1 || true
   for n in "${!XINIT_SETUP_PATH[@]}"; do
     _xinit_setup_remove "${XINIT_SETUP_PATH[$n]}"
+  done
+  for n in "${!XINIT_SETUP_LINK[@]}"; do
+    _xinit_setup_remove "${XINIT_SETUP_LINK[$n]}"
   done
   _xinit_setup_run systemctl daemon-reload
   # A job that was stopped halfway is not left behind as a failed unit.
@@ -624,6 +812,7 @@ xinit_cmd_setup() {
   XINIT_SETUP_COMMANDS=("systemd-sysusers ${XINIT_SETUP_PATH[0]#"${XINIT_ROOT:-}"}"
     "systemctl daemon-reload"
     "systemctl enable --now ${XINIT_SETUP_ENABLE[*]}")
+  [ "$XINIT_SETUP_FIRST_RUN" = false ] || XINIT_SETUP_COMMANDS+=("systemctl start xinit-watch@$i.service")
   if [ -n "${XINIT_CFG[JVM_OPTS_APPEND]-}" ]; then
     XINIT_SETUP_WARNINGS+=("JVM_OPTS_APPEND applies at the next start of ${XINIT_LAYOUT[UNIT]}: restart it when it suits")
   fi

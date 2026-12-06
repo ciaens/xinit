@@ -640,16 +640,55 @@ xinit_notify() {
   xinit_notify_deliver "$1" "$2"
 }
 
+# _xinit_notify_crash_report <cause> <now>: build the report of a crash, and set what the
+# notification says of it: its summary, where it is, and the archive to attach. There is one per
+# NOTIFY_REPEAT, whatever is sent: an XWiki that crashes again and again does not fill the disk.
+# It holds no thread dump: the JVM that crashed is gone, and the one that starts has nothing to
+# tell. A report that cannot be built stops nothing: the system log says why.
+_xinit_notify_crash_report() {
+  local cause="$1" now="$2" name names=() reason
+  # Root builds none where it cannot remember that it did: in the state of another user.
+  xinit_state_is_mine || return 0
+  ! xinit_notify_recent crash-report "" "${XINIT_NOTIFY[REPEAT]}" "$now" || return 0
+  for name in ${XINIT_CFG[CHECKS]//,/ }; do
+    names+=("$name")
+  done
+  if ! xinit_report_config; then
+    reason="${XINIT_REPORT[ERROR]}"
+  elif ! xinit_checks_known "${names[@]}"; then
+    reason="CHECKS: unknown check $XINIT_CHECK_UNKNOWN"
+  else
+    # What the checks see right after the crash goes in the report.
+    xinit_checks_run "${names[@]}" || true
+    XINIT_REPORT[CAUSE]="$cause"
+    XINIT_REPORT[HOLD]=true
+    XINIT_REPORT[NO_THREADS]="XWiki had crashed"
+    if xinit_report_build; then
+      xinit_log_journal "report stored in ${XINIT_REPORT[FILE]}"
+      XINIT_NOTIFY[BODY]="$XINIT_REPORT_SUMMARY"
+      XINIT_NOTIFY[REPORT]="${XINIT_REPORT[FILE]}"
+      XINIT_NOTIFY[ATTACH]="${XINIT_REPORT[ARCHIVE]}"
+      XINIT_NOTIFY[ATTACH_NAME]="${XINIT_REPORT[NAME]}.tar.gz"
+      ! xinit_notify_oom || XINIT_NOTIFY[OOM]=true
+      xinit_notify_remember crash-report "" "$now" 0 || true
+      return 0
+    fi
+    reason="${XINIT_REPORT[ERROR]}"
+  fi
+  xinit_log_journal "no report: $reason"
+}
+
 # xinit_cmd_notify crash: the `xinit notify` command, which the unit of XWiki starts when it stops
-# for another reason than being asked to.
+# for another reason than being asked to. It notifies the crash, with a report of what is left.
 xinit_cmd_notify() {
-  local event="${1:-}" unit line detail="" source
+  local event="${1:-}" unit line detail="" source message now rc=0
   [ $# -eq 1 ] && [ "$event" = crash ] || xinit_die "usage: xinit notify crash" "$XINIT_EXIT_USAGE"
   xinit_notify_config || xinit_die "${XINIT_NOTIFY[ERROR]}"
   xinit_layout_resolve || true
   unit="${XINIT_LAYOUT[UNIT]-}"
   source="${XINIT_LAYOUT[LOG_SOURCE]-}"
   [ -n "$unit" ] || xinit_die "notify: no XWiki installation is known for the instance $XINIT_INSTANCE"
+  now="$(xinit_now)"
   # What systemd said about it.
   if [[ "$source" == journal:* ]] && _xinit_journal -u "${source#journal:}" --since "-120s"; then
     while IFS= read -r line; do
@@ -658,10 +697,16 @@ xinit_cmd_notify() {
       esac
     done < <(printf '%s\n' "$XINIT_JOURNAL_OUTPUT")
   fi
+  message="$unit stopped unexpectedly${detail:+: $detail}"
   xinit_notify_reset
   XINIT_NOTIFY[TITLE]="XWiki crashed"
   XINIT_NOTIFY[STATUS]=crit
   # The kernel killed it for memory: systemd names that result.
   [[ "$detail" != *oom-kill* ]] || XINIT_NOTIFY[OOM]=true
-  xinit_notify crash "$unit stopped unexpectedly${detail:+: $detail}" || return "$XINIT_EXIT_UNKNOWN"
+  # The line in the system log first: the report takes the time of the checks.
+  xinit_notify_journal crash "$message"
+  _xinit_notify_crash_report "$message" "$now"
+  xinit_notify_deliver crash "$message" || rc="$XINIT_EXIT_UNKNOWN"
+  xinit_report_release
+  return "$rc"
 }

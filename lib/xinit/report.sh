@@ -503,12 +503,18 @@ _xinit_report_dns() {
 }
 
 # _xinit_report_threads <directory>: thread dumps of the JVM, some seconds apart, and what they
-# say. Sets XINIT_REPORT[DUMPS], [DEADLOCK] and [THREADS], the text for the summary.
+# say. Sets XINIT_REPORT[DUMPS], [DEADLOCK] and [THREADS], the text for the summary. With
+# XINIT_REPORT[NO_THREADS] set, to why, none is taken.
 _xinit_report_threads() {
   local dir="$1" files=() file
   XINIT_REPORT[DUMPS]=0
   XINIT_REPORT[DEADLOCK]=false
   XINIT_REPORT[THREADS]=""
+  # The caller knows that there is no JVM to ask, or none that has something to tell.
+  if [ -n "${XINIT_REPORT[NO_THREADS]-}" ]; then
+    _xinit_report_section threads "skipped: ${XINIT_REPORT[NO_THREADS]}"
+    return 0
+  fi
   if ! xinit_thread_dumps "$XINIT_REPORT_DUMPS" "${XINIT_REPORT[INTERVAL]}"; then
     _xinit_report_section threads "skipped: $XINIT_ACT_ERROR"
     return 0

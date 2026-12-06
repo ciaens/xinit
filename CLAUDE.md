@@ -26,7 +26,7 @@ hardening.
 What exists: `xinit layout` and `xinit check` (Phase 1), which only read, `xinit maint`,
 `xinit watch` and `xinit setup` (Phase 2), with the commands the installed units run (`act`,
 `notify`, `warmup`), `xinit report` with the notifications by mail and to a webhook, and the
-metrics for Prometheus (Phase 3, in progress: the changes to `xinit setup` are still to do).
+metrics for Prometheus (Phase 3).
 
 Load the XWiki plugin from https://github.com/xwiki/xwiki-dev-llm (clone it, then
 `claude plugin marketplace add <clone>` and `claude plugin install xwiki@xwiki-dev-llm`). It holds
@@ -94,6 +94,8 @@ tests/fixtures/collect.sh                       # rebuild tests/fixtures/ from t
     (`--config -`), after it was checked: an address, a URL or a path never goes on its command
     line.
   - The URL and the headers of a webhook are secrets: they are in no log and in no error.
+  - Root makes or removes a link only in a directory that root alone can write in
+    (`_xinit_setup_root_dir`), and removes only a link that is the one setup makes.
   - The time comes from `xinit_now`, so that tests can set it with `XINIT_TEST_NOW`.
   - `kill` is a bash builtin, which a unit test cannot replace: send signals with `xinit_signal`.
     A unit test must never signal a real process: the PIDs of the fixtures are not ours.
@@ -157,6 +159,9 @@ These are verified on XWiki 18.9.0 / 17.10 with the Debian packages. The details
   textfile becomes `exported_instance`. xinit's label is `xinit_instance`.
 - The Debian package `prometheus-node-exporter` reads `/var/lib/prometheus/node-exporter`, which
   belongs to root (0755). The collector takes the files that end with `.prom` only.
+- The textfile collector follows a link to a `.prom` file, and reports one that leads to
+  nothing as an error (`node_textfile_scrape_error 1`). With `xinit setup`, the job writes in
+  `/var/cache/xinit` (`CacheDirectory=`, its own under `ProtectSystem=strict`), and setup links.
 - `awk -v name=value` reads a backslash in the value as the start of an escape: pass such a
   value in the environment (`ENVIRON`).
 - shellcheck takes a variable once set to a number for a number everywhere in the file: a

@@ -243,8 +243,9 @@ DESIGN.md's statuses and exit codes: 0 ok, 1 warn, 2 crit, 3 unknown.
 | S-NOTIFY-06 | 3 | a maintenance that lasts | no reminder before `MAINT_REMINDER_AFTER`; then one per `MAINT_REMINDER` |
 | S-NOTIFY-07 | 3 | a `BASE_URL` whose host name does not resolve | reason `cannot-check` at `RESTART_AFTER` runs; one notification, with what the resolver says; no restart |
 | S-NOTIFY-08 | 3 | `report --send`, a mail server that asks for a login | no mail and no login without TLS; with `MAIL_SMTP_TLS=no`, the login and the mail, the report attached; a wrong password gives exit 3 |
-| S-NOTIFY-09 | 3 | `xinit setup` with `MAIL`, the JVM killed twice, then a page that always answers 503 | the crash unit mails the first crash and holds the second back; the job mails its restart with the report |
+| S-NOTIFY-09 | 3 | `xinit setup` with `MAIL`, the JVM killed twice, then a page that always answers 503 | the crash unit mails the first crash, with a report that has the log and no thread dump, and holds the second back, without a second report; the job mails its restart with its own report |
 | S-PROM-01 | 3 | `check --format prom`; `watch` with `PROM_TEXTFILE_DIR`, healthy, then a failed run during a maintenance; then a directory of another user | valid text format (`tests/prom-check.py`, and `promtool check metrics` when available); `check` writes nothing; the file is `xinit-<instance>.prom`, 0644, alone in its directory, with the statuses, the failed runs and the maintenance; root writes nothing in the directory of another user, says so once, and goes on |
+| S-PROM-02 | 3 | `xinit setup` with `PROM_TEXTFILE_DIR`, a directory of root; then `setup` again, then `--undo` | the job writes `xinit-<instance>.prom` in `/var/cache/xinit` as `xinit`, and nothing in the directory of the collector; the link there leads to it from the start, and another user reads valid metrics through it, written again at each run; `--undo` removes the link and nothing else |
 
 ### Containers: `60-container.bats` (Phase 4; uses the official `xwiki` image, not the systemd test image)
 | Id | Phase | Setup | Expected |

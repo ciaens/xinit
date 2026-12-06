@@ -19,7 +19,28 @@ xinit check --format prom
 
 With the Debian package `prometheus-node-exporter`, that directory is
 `/var/lib/prometheus/node-exporter`. Elsewhere it is the one given to node_exporter with
-`--collector.textfile.directory`.
+`--collector.textfile.directory`. Grafana Alloy has the same collector in
+`prometheus.exporter.unix`: the directory is the one of its `textfile` block, which has no
+default.
+
+## With `xinit setup`
+
+The periodic job is not root, and the directory of the collector usually is root's: the job
+cannot write there. So `xinit setup`, when `PROM_TEXTFILE_DIR` is set:
+- gives the job a directory of its own, `/var/cache/xinit`, which systemd creates
+  (`CacheDirectory=`), and has it write `xinit-<instance>.prom` there;
+- starts one run of the job, so that the file exists;
+- makes the link `<PROM_TEXTFILE_DIR>/xinit-<instance>.prom` to that file. The collector
+  follows it. `xinit setup --undo` removes it.
+
+Root makes that link only in a directory that root alone can write in. For another one, setup
+makes none and prints the command to do it: `ln -s /var/cache/xinit/xinit-<instance>.prom
+<PROM_TEXTFILE_DIR>/`. The link takes the place of a file that `xinit watch` wrote there
+under that name, when root ran it before the setup.
+
+The collector reports a link that leads to nothing as an error
+(`node_textfile_scrape_error`): this is why the job runs before the link is made. The link was
+tried with node_exporter 1.5 and 1.9, not with Alloy itself.
 
 ## The metrics
 

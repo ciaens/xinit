@@ -37,6 +37,10 @@ xinit report --format json
   when there is no installation, or when `--send` could not send the mail or reach the webhook;
   64 for a usage error.
 - It takes about 15 seconds: three thread dumps, `THREADDUMP_INTERVAL` apart.
+- `xinit watch` builds one before it restarts XWiki. After a crash, the unit that notifies it
+  builds one too, without thread dumps (`threads` is `skipped: XWiki had crashed`): what the log
+  said of the crash is in `journal.txt`. When the JVM wrote an `hs_err_pid*.log` file, the log
+  names it: the file is not copied.
 
 | Key | Default | Meaning |
 |---|---|---|

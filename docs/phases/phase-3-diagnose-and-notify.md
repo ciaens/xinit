@@ -80,8 +80,10 @@ code:
 - **A host name that stops resolving is notified (XINIT-5)**, as the event `cannot-check`: the
   checks that count could not tell for `RESTART_AFTER` runs in a row. Once per episode, with a
   report. It covers the other cases in which xinit no longer sees XWiki.
-- **The crash unit writes in the state directory**, to hold back the mails of a crash loop. The
-  report of a crash comes with the other changes of `xinit setup`.
+- **The crash unit writes in the state directory**, to hold back the mails of a crash loop.
+- **The crash unit builds a report**: the checks, the log, the system and the database, without
+  thread dumps, since the JVM that crashed is gone. One per `NOTIFY_REPEAT`, also when nothing
+  is sent. An `hs_err_pid*.log` file is not copied: the log names it. The unit has five minutes.
 - **The maintenance reminder waits for `MAINT_REMINDER_AFTER`** (two hours), then comes every
   `MAINT_REMINDER`.
 
@@ -112,10 +114,9 @@ Found while coding:
 - `xinit report --send` is the report by mail (XINIT-4): to the `MAIL` list, or to
   `-o MAIL=…` for one run.
 
-Still to do in this task:
-- `xinit-notify@.service` builds a report of the crash.
 - `xinit setup` warns when the user of the job cannot read the netrc file of the mail server, or
-  the credentials file of the webhook: the job then sends without a login, or to no webhook.
+  the credentials file of the webhook: the job then sends without a login, or to no webhook. It
+  gives the command, and changes nothing of a file it did not write.
 
 ### 3.3 Prometheus textfile (done)
 `xinit check --format prom`, plus `PROM_TEXTFILE_DIR`: after each `watch`, it writes
@@ -136,8 +137,11 @@ Found while coding:
   to root (0755): the user of the job cannot write there until `xinit setup` gives it a way.
 - The file is written before the run acts: it says what led to a restart.
 
-Still to do in this task:
-- `xinit setup` gives the user of the job write access to `PROM_TEXTFILE_DIR`.
+- With `xinit setup`, the job writes in a directory of its own, `/var/cache/xinit`, and setup
+  links the file in `PROM_TEXTFILE_DIR`. Not a group or an ACL on the directory of the
+  collector: root would then write, or the job would, in a directory that belongs to neither.
+  node_exporter follows the link, and reports one that leads to nothing as an error: setup
+  starts one run of the job before it makes the link.
 
 ### 3.4 Logs (XINIT-7)
 - Debian packages log to the journal or `/var/log/xwiki`, so nothing to rotate.

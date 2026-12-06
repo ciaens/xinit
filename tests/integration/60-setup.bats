@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # `xinit setup` on a real host: the units it installs, and what they do. Scenarios S-SETUP,
-# S-PROC-02, S-WARMUP, S-SEC and S-MULTI of docs/TESTING.md.
+# S-PROC-02, S-NOTIFY-09, S-PROM-02, S-WARMUP, S-SEC and S-MULTI of docs/TESTING.md.
 
 load helpers
 
@@ -8,6 +8,8 @@ load helpers
 # shellcheck disable=SC2034  # read by the helpers
 XT_XINIT_CONF_DIR=/etc/xinit
 STUB_DIR=/opt/xinit-test-stub
+# Where the textfile collector of node_exporter reads, with the package of Debian.
+PROM_DIR=/var/lib/prometheus/node-exporter
 
 setup_file() {
   wait_healthy 300
@@ -27,6 +29,7 @@ teardown() {
   heal_all
   in_env_sh "systemctl stop xinit-stub.service 2>/dev/null
     rm -rf /etc/systemd/system/xinit-stub.service $STUB_DIR /var/lib/xinit /run/xinit /etc/xinit
+    rm -rf /var/cache/xinit /var/lib/prometheus
     rm -f /root/xinit-test-password
     systemctl daemon-reload; systemctl reset-failed 2>/dev/null; true"
   # A JVM started with the options of a test is started again without them.
@@ -235,11 +238,22 @@ as_job() { in_env setpriv --reuid=xinit --regid=xinit --init-groups "$@"; }
   fault_kill_jvm
   restarted() { local now; now="$(jvm_pid)"; [ -n "$now" ] && [ "$now" != "$pid" ]; }
   wait_for 90 restarted
+  # The mail comes with the report of the crash, which takes the time of the checks.
   one_mail() { [ "$(mails)" -ge 1 ]; }
-  wait_for 30 one_mail
+  wait_for 120 one_mail
   [ "$(mail_header 1 Subject)" = "[xinit] default on $host: XWiki crashed" ]
   [ "$(mail_envelope 1)" = "from xinit@$host to admin@example.org " ]
   mail 1 | grep -q "^$XT_UNIT stopped unexpectedly"
+  mail 1 | grep -q "^Cause: $XT_UNIT stopped unexpectedly"
+  mail 1 | grep -q "^Report: /var/lib/xinit/default/reports/report-.*.tar.gz (attached)$"
+  reports() { in_env_sh "ls /var/lib/xinit/default/reports/report-*.tar.gz"; }
+  [ "$(reports | wc -l)" = 1 ]
+  in_env cmp "$(mail_attachment 1)" "$(reports)"
+  [ "$(in_env_sh "stat -c '%U %a' $(reports)")" = "xinit 600" ]
+  # It holds what the log said of the crash, and no thread dump: that JVM is gone.
+  in_env_sh "tar -tzf $(reports)" >"$BATS_TEST_TMPDIR/list"
+  grep -q "/journal.txt$" "$BATS_TEST_TMPDIR/list"
+  run ! grep -q "/threads" "$BATS_TEST_TMPDIR/list"
   [ "$(journal_fields "$start" crash)" = "default - crit" ]
   # The unit, confined, remembers it where the job keeps its state.
   [ "$(in_env stat -c '%U %a' /var/lib/xinit/default/notify)" = "xinit 600" ]
@@ -252,6 +266,7 @@ as_job() { in_env setpriv --reuid=xinit --regid=xinit --init-groups "$@"; }
   wait_for 30 two_logged
   wait_healthy 300
   [ "$(mails)" = 1 ]
+  [ "$(reports | wc -l)" = 1 ]
 
   # The job, confined too, mails the restart it asks for, with its report.
   pid="$(jvm_pid)"
@@ -267,10 +282,46 @@ as_job() { in_env setpriv --reuid=xinit --regid=xinit --init-groups "$@"; }
   [ "$(mail_header 2 Subject)" = "[xinit] default on $host: XWiki restarted (http)" ]
   mail 2 | grep -qx "The restart was done."
   mail 2 | grep -q "^Report: /var/lib/xinit/default/reports/report-.*.tar.gz (attached)$"
-  in_env cmp "$(mail_attachment 2)" "$(in_env_sh "ls /var/lib/xinit/default/reports/report-*.tar.gz")"
+  [ "$(reports | wc -l)" = 2 ]
+  in_env cmp "$(mail_attachment 2)" "$(reports | tail -n 1)"
   in_env systemctl stop xinit-watch@default.timer
   wait_healthy 300
   [ "$(jvm_pid)" != "$pid" ]
+}
+
+@test "S-PROM-02 once set up, the job writes its metrics as its own user, and a link gives them to the collector" {
+  local first
+  in_env mkdir -p -m 755 "$PROM_DIR"
+  conf "PROM_TEXTFILE_DIR=$PROM_DIR"
+  xinit setup --format json
+  [ "$status" -eq 0 ]
+  [ "$(json '[(l["path"], l["target"], l["change"]) for l in d["links"]]')" = "[('$PROM_DIR/xinit-default.prom', '/var/cache/xinit/xinit-default.prom', 'create')]" ]
+  # Setup waited for a run of the job: the link leads to a file from the start.
+  [ "$(json '[w for w in d["warnings"] if "metrics" in w]')" = "[]" ]
+  [ "$(in_env readlink "$PROM_DIR/xinit-default.prom")" = /var/cache/xinit/xinit-default.prom ]
+  [ "$(in_env stat -c '%U %a' /var/cache/xinit)" = "xinit 755" ]
+  [ "$(in_env stat -L -c '%U %a' "$PROM_DIR/xinit-default.prom")" = "xinit 644" ]
+  # The job wrote nothing where the collector reads: it could not.
+  [ "$(in_env ls -A "$PROM_DIR")" = "xinit-default.prom" ]
+  [ "$(in_env stat -c '%U %a' "$PROM_DIR")" = "root 755" ]
+  # Another user, as the collector is, reads them through the link.
+  metrics() { in_env setpriv --reuid nobody --regid nogroup --clear-groups cat "$PROM_DIR/xinit-default.prom"; }
+  metrics | prom_valid
+  [ "$(metrics | prom 'xinit_check_status{xinit_instance="default",check="http"}')" = 0 ]
+  [ "$(metrics | prom 'xinit_check_status{xinit_instance="default",check="db"}')" = 0 ]
+  # And each run writes them again.
+  first="$(metrics | prom 'xinit_watch_last_run_timestamp_seconds{xinit_instance="default"}')"
+  newer() { [ "$(metrics | prom 'xinit_watch_last_run_timestamp_seconds{xinit_instance="default"}')" -gt "$first" ]; }
+  wait_for 120 newer
+  [ "$(stored METRICS_FAILED)" = 0 ]
+  # Run again, setup leaves the link; undone, it removes it, and nothing else there.
+  xinit setup --format json
+  [ "$(json 'd["links"][0]["change"]')" = unchanged ]
+  in_env touch "$PROM_DIR/other.prom"
+  xinit setup --undo --format json
+  [ "$status" -eq 0 ]
+  [ "$(json 'd["links"][0]["change"]')" = remove ]
+  [ "$(in_env ls -A "$PROM_DIR")" = "other.prom" ]
 }
 
 @test "S-WARMUP-01 the first requests are made after each start, to every URL" {

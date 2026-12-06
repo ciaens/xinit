@@ -29,21 +29,30 @@ What it writes:
 | `/etc/systemd/system/<UNIT>.d/50-xinit.conf` | restart XWiki when it crashes, notify the crash, start the warm-up; `JVM_OPTS_APPEND` |
 | `xinit-watch@<instance>.service` and `.timer` | `xinit watch`, every minute, as `xinit` |
 | `xinit-act@<instance>.path` and `.service` | how the job, which is not root, gets XWiki restarted |
-| `xinit-notify@<instance>.service` | the notification of a crash, as `xinit` |
+| `xinit-notify@<instance>.service` | the notification of a crash and its report, as `xinit` |
 | `xinit-warmup@<instance>.service` | the first requests after each start of XWiki |
 | `/etc/xinit/credentials/<instance>.pgpass` or `.my.cnf` | the password of the db check, from `hibernate.cfg.xml`; 0600, owned by `xinit` |
+| `<PROM_TEXTFILE_DIR>/xinit-<instance>.prom` | with `PROM_TEXTFILE_DIR`: a link to the metrics of the job ([metrics.md](metrics.md)) |
 | `/etc/xinit/setup/<instance>.manifest` | the list of all this, for `--undo` |
 
 - Run it again after a change of the configuration or of the installation: it updates what
   differs, and removes what it wrote before and no longer writes (the drop-in of another unit).
-  `--format json` lists each file with `create`, `update`, `unchanged` or `remove`.
+  `--format json` lists each file, and each link, with `create`, `update`, `unchanged` or
+  `remove`.
 - A credentials file that setup did not write is left alone, and so is one that `DB_CREDENTIALS`
   names.
 - It warns when the job cannot be given what it needs to read a file of the installation, and
   when xinit itself is installed where another user than root can change it: the units run it,
   some of them as root.
+- It warns when the user `xinit` cannot read a credentials file of the notifications, the one
+  of the mail server or the one of the webhook, and gives the command that fixes it. Without
+  the first the job sends its mails without a login, without the second it calls no webhook. It
+  also warns when everyone can read one. These files are the administrator's: setup changes
+  nothing of them.
 - `--undo` removes what the manifest lists, and only under the directories setup writes in. It
   keeps the user `xinit` and the state. The manifest is trusted only when root alone can write it.
+  A link is removed only when it is the one setup makes, by its name and by where it leads, in
+  a directory that root alone can write in.
 - `JVM_OPTS_APPEND` is passed in `JDK_JAVA_OPTIONS`, which the `java` launcher reads itself: it
   works the same for Tomcat, xjetty and a WAR. It applies at the next start of XWiki. An option on
   the command line of the JVM wins over the same one there: setup warns about an `-Xmx` in both.
@@ -64,6 +73,11 @@ its own `/tmp`). Three things let it do its work:
   `RESTART_CMD`, when there is one, is run by root in the same way.
 - **The database password.** It is in a file that only `xinit` reads.
 
+With `PROM_TEXTFILE_DIR`, there is a fourth: **the metrics.** The directory the collector reads
+is root's, and the job cannot write there. Its unit gets a directory of its own,
+`/var/cache/xinit` (`CacheDirectory=`), and writes its metrics there. Setup makes a link to that
+file in `PROM_TEXTFILE_DIR`: see [metrics.md](metrics.md).
+
 `xinit watch` run by root itself restarts XWiki directly. Once the state belongs to `xinit`, root
 uses `systemctl start xinit-watch@<instance>.service`, or `xinit watch --dry-run`.
 
@@ -79,6 +93,8 @@ uses `systemctl start xinit-watch@<instance>.service`, or `xinit watch --dry-run
   entry in the system log, a mail when `MAIL` is set, and a request to the webhook when there is
   one: see [notifications.md](notifications.md). Crashes that follow each other within
   `NOTIFY_REPEAT` give one mail and one request.
+- The unit also runs the checks and builds a report of the crash, which the mail holds and the
+  webhook names: see [reporting.md](reporting.md). It has five minutes for all this.
 - After each start, whoever started it, `ExecStartPost=` starts the warm-up: `xinit warmup`
   requests each URL of `WARMUP_URLS` until it answers 200, for `WARMUP_TIMEOUT` at most. Without
   `WARMUP_URLS` it requests the page of the http check. It does not delay the start of XWiki.

@@ -22,6 +22,29 @@ set_up() { run --separate-stderr "$XINIT" setup --format json "$@"; }
 # change_of <path under the root>: what setup did, or would do, to this file.
 change_of() { json "[f['change'] for f in d['files'] if f['path'] == '$1'][0]"; }
 
+# conf: the configuration of xinit, from the standard input.
+conf() { cat >"$XINIT_CONF_DIR/xinit.conf"; }
+
+# links: the links of the plan, each as "<path> -> <target>: <change>".
+links() { json "'\n'.join('%s -> %s: %s' % (l['path'], l['target'], l['change']) for l in d['links'])"; }
+
+# metrics_dir: a directory as the one the textfile collector reads, set as PROM_TEXTFILE_DIR.
+metrics_dir() {
+  PROM="$BATS_TEST_TMPDIR/textfile"
+  mkdir -p "$PROM"
+  chmod 755 "$PROM"
+  LINK="$PROM/xinit-default.prom"
+  conf <<<"PROM_TEXTFILE_DIR=$PROM"
+}
+
+# hook_file <mode>: a credentials file of the webhook, where xinit looks for it.
+hook_file() {
+  HOOK="$XINIT_CONF_DIR/credentials/webhook"
+  mkdir -p "$XINIT_CONF_DIR/credentials"
+  echo "https://hooks.example.org/xinit/T0p-S3cret" >"$HOOK"
+  chmod "$1" "$HOOK"
+}
+
 @test "S-SETUP-01 setup: every file is written, listed in the manifest, and the units are enabled" {
   local file
   set_up
@@ -29,6 +52,7 @@ change_of() { json "[f['change'] for f in d['files'] if f['path'] == '$1'][0]"; 
   [ "$(json 'd["action"]')" = setup ]
   [ "$(json 'd["dry_run"]')" = False ]
   [ "$(json 'len(d["files"])')" = 9 ]
+  [ "$(json 'd["links"]')" = "[]" ]
   for file in /etc/sysusers.d/xinit.conf /etc/systemd/system/tomcat10.service.d/50-xinit.conf \
     /etc/systemd/system/xinit-watch@default.service /etc/systemd/system/xinit-watch@default.timer \
     /etc/systemd/system/xinit-act@default.path /etc/systemd/system/xinit-act@default.service \
@@ -74,6 +98,151 @@ change_of() { json "[f['change'] for f in d['files'] if f['path'] == '$1'][0]"; 
   grep -qxF "TimeoutStartSec=15min" "$file"
   grep -qxF "OnUnitActiveSec=1min" "$SYSTEMD/xinit-watch@default.timer"
   grep -qxF "WantedBy=timers.target" "$SYSTEMD/xinit-watch@default.timer"
+  # Without metrics to write, it has no directory for them.
+  run ! grep -q "CacheDirectory" "$file"
+}
+
+@test "setup: the unit that notifies a crash has five minutes for its report" {
+  set_up
+  file="$SYSTEMD/xinit-notify@default.service"
+  grep -qxF "ExecStart=$XINIT -i default notify crash" "$file"
+  grep -qxF "TimeoutStartSec=5min" "$file"
+  grep -qxF "StateDirectory=xinit xinit/default" "$file"
+}
+
+@test "S-PROM-02 setup: the job writes its metrics in a directory of its own, and a link gives them to the collector" {
+  metrics_dir
+  set_up
+  [ "$status" -eq 0 ]
+  file="$SYSTEMD/xinit-watch@default.service"
+  # The job, which is not root, cannot write where the collector reads.
+  grep -qxF "ExecStart=$XINIT -i default -o PROM_TEXTFILE_DIR=/var/cache/xinit watch" "$file"
+  grep -qxF "CacheDirectory=xinit" "$file"
+  grep -qxF "CacheDirectoryMode=0755" "$file"
+  [ "$(links)" = "$LINK -> /var/cache/xinit/xinit-default.prom: create" ]
+  [ "$(readlink "$LINK")" = /var/cache/xinit/xinit-default.prom ]
+  grep -qxF "link $LINK" "$MANIFEST"
+  # One run of the job first: the collector is not given a link to nothing.
+  [[ "$(calls systemctl)" == *"enable --now xinit-act@default.path xinit-watch@default.timer"*"start xinit-watch@default.service"* ]]
+  [ "$(json '"systemctl start xinit-watch@default.service" in d["commands"]')" = True ]
+  # Again: the link is there, and no run is started for it.
+  rm -f "$FAKEBIN/systemctl.calls"
+  set_up
+  [ "$status" -eq 0 ]
+  [ "$(links)" = "$LINK -> /var/cache/xinit/xinit-default.prom: unchanged" ]
+  [ "$(json '"systemctl start xinit-watch@default.service" in d["commands"]')" = False ]
+  run ! grep -q "^start " "$FAKEBIN/systemctl.calls"
+}
+
+@test "setup: --dry-run shows the link of the metrics, and does not make it" {
+  metrics_dir
+  FAKE_UID=1000 set_up --dry-run
+  [ "$status" -eq 0 ]
+  [ "$(links)" = "$LINK -> /var/cache/xinit/xinit-default.prom: create" ]
+  [ ! -L "$LINK" ]
+}
+
+@test "setup: a link of the metrics that leads elsewhere is made again" {
+  metrics_dir
+  ln -s /etc/passwd "$LINK"
+  set_up
+  [ "$status" -eq 0 ]
+  [ "$(links)" = "$LINK -> /var/cache/xinit/xinit-default.prom: update" ]
+  [ "$(readlink "$LINK")" = /var/cache/xinit/xinit-default.prom ]
+}
+
+@test "setup: the link takes the place of the file that xinit watch wrote there, run by root" {
+  metrics_dir
+  echo 'xinit_status{xinit_instance="default"} 0' >"$LINK"
+  set_up
+  [ "$status" -eq 0 ]
+  [ "$(links)" = "$LINK -> /var/cache/xinit/xinit-default.prom: update" ]
+  [ "$(readlink "$LINK")" = /var/cache/xinit/xinit-default.prom ]
+  # What is no file is not xinit's.
+  rm -f "$LINK"
+  mkdir "$LINK"
+  set_up
+  [ "$status" -eq 0 ]
+  [ "$(json 'd["links"]')" = "[]" ]
+  [ -d "$LINK" ]
+  [[ "$(json 'd["warnings"]')" == *"$LINK is not a file"* ]]
+}
+
+@test "setup: root makes no link in a metrics directory that is not root's alone: a warning says how" {
+  metrics_dir
+  FAKE_DIR_OWNER=109 set_up
+  [ "$status" -eq 0 ]
+  [ "$(json 'd["links"]')" = "[]" ]
+  [ ! -L "$LINK" ]
+  [[ "$(json 'd["warnings"]')" == *"ln -s /var/cache/xinit/xinit-default.prom $LINK"* ]]
+  run ! grep -q "^link " "$MANIFEST"
+  # The job writes its metrics all the same.
+  grep -qxF "CacheDirectory=xinit" "$SYSTEMD/xinit-watch@default.service"
+  # A directory that others can write in, or that is not there.
+  chmod 777 "$PROM"
+  set_up
+  [ "$(json 'd["links"]')" = "[]" ]
+  [ ! -L "$LINK" ]
+  rmdir "$PROM"
+  set_up
+  [ "$status" -eq 0 ]
+  [ "$(json 'd["links"]')" = "[]" ]
+  [[ "$(json 'd["warnings"]')" == *"ln -s /var/cache/xinit/xinit-default.prom $LINK"* ]]
+}
+
+@test "setup: a PROM_TEXTFILE_DIR that is not a path stops it" {
+  conf <<<"PROM_TEXTFILE_DIR=textfile"
+  set_up
+  [ "$status" -eq 3 ]
+  [ ! -e "$MANIFEST" ]
+}
+
+@test "setup: a credentials file of the notifications that the job cannot read is a warning" {
+  hook_file 600
+  set_up
+  [ "$status" -eq 0 ]
+  [[ "$(json 'd["warnings"]')" == *"the user xinit cannot read $HOOK"*"chown xinit $HOOK"* ]]
+  # Setup changes nothing of a file it did not write.
+  [ "$(stat -c %a "$HOOK")" = 600 ]
+  [[ "$(calls chown)" != *"$HOOK"* ]]
+  # Its own, or its group's.
+  FAKE_CRED_OWNER=xinit set_up
+  [[ "$(json 'd["warnings"]')" != *"$HOOK"* ]]
+  chmod 640 "$HOOK"
+  FAKE_CRED_GROUP=xinit set_up
+  [[ "$(json 'd["warnings"]')" != *"$HOOK"* ]]
+  set_up
+  [[ "$(json 'd["warnings"]')" == *"the user xinit cannot read $HOOK"* ]]
+}
+
+@test "setup: a credentials file of the notifications that everyone can read is a warning" {
+  hook_file 644
+  FAKE_CRED_OWNER=xinit set_up
+  [ "$status" -eq 0 ]
+  [[ "$(json 'd["warnings"]')" == *"everyone can read $HOOK"*"chmod o= $HOOK"* ]]
+  [[ "$(json 'd["warnings"]')" != *"cannot read"* ]]
+}
+
+@test "setup: the files that MAIL_SMTP_NETRC and WEBHOOK_CREDENTIALS name are looked at too" {
+  local netrc="$BATS_TEST_TMPDIR/secrets/smtp" hook="$BATS_TEST_TMPDIR/secrets/hook"
+  mkdir -m 755 "$BATS_TEST_TMPDIR/secrets"
+  echo "machine mail.example.org login xinit password Sm7pSecret99" >"$netrc"
+  echo "https://hooks.example.org/xinit/T0p-S3cret" >"$hook"
+  chmod 600 "$netrc" "$hook"
+  conf <<<"MAIL_SMTP_NETRC=$netrc
+WEBHOOK_CREDENTIALS=$hook"
+  set_up
+  [ "$status" -eq 0 ]
+  [[ "$(json 'd["warnings"]')" == *"the user xinit cannot read $netrc"* ]]
+  [[ "$(json 'd["warnings"]')" == *"the user xinit cannot read $hook"* ]]
+  # A directory the job cannot enter hides a file it could read.
+  chmod 700 "$BATS_TEST_TMPDIR/secrets"
+  chmod 644 "$netrc"
+  rm -f "$hook"
+  set_up
+  [[ "$(json 'd["warnings"]')" == *"the user xinit cannot read $netrc"* ]]
+  # A file that is not there is not setup's to tell: xinit watch says it.
+  [[ "$(json 'd["warnings"]')" != *"$hook"* ]]
 }
 
 @test "S-SETUP-03 setup: root acts for the job through a path unit, on two requests only" {
@@ -313,6 +482,49 @@ password="pa\"ss\\word"' ]
   [ "$status" -eq 0 ]
   [ "$(json 'len(d["files"])')" = 0 ]
   [[ "$(json 'd["warnings"]')" == *"nothing to undo"* ]]
+}
+
+@test "setup: --undo removes the link of the metrics, and only a link that setup made" {
+  metrics_dir
+  set_up
+  set_up --undo
+  [ "$status" -eq 0 ]
+  [ "$(links)" = "$LINK -> /var/cache/xinit/xinit-default.prom: remove" ]
+  [ ! -L "$LINK" ]
+  [ -d "$PROM" ]
+  # A file that took its place, a link that leads elsewhere, a link by another name.
+  set_up
+  rm -f "$LINK"
+  echo mine >"$LINK"
+  ln -s /var/cache/xinit/xinit-default.prom "$PROM/other.prom"
+  ln -s /etc/passwd "$BATS_TEST_TMPDIR/xinit-default.prom"
+  printf '%s\n' "link $PROM/other.prom" "link $BATS_TEST_TMPDIR/xinit-default.prom" >>"$MANIFEST"
+  set_up --undo
+  [ "$status" -eq 0 ]
+  [ "$(cat "$LINK")" = mine ]
+  [ -L "$PROM/other.prom" ]
+  [ -L "$BATS_TEST_TMPDIR/xinit-default.prom" ]
+}
+
+@test "setup: --undo leaves a link in a directory that is no longer root's alone" {
+  metrics_dir
+  set_up
+  FAKE_DIR_OWNER=109 set_up --undo
+  [ "$status" -eq 0 ]
+  [ -L "$LINK" ]
+  [[ "$(json 'd["warnings"]')" == *"rm $LINK"* ]]
+}
+
+@test "setup: run again without PROM_TEXTFILE_DIR, the link is removed and the job writes no metrics" {
+  metrics_dir
+  set_up
+  conf <<<""
+  set_up
+  [ "$status" -eq 0 ]
+  [ "$(links)" = "$LINK -> /var/cache/xinit/xinit-default.prom: remove" ]
+  [ ! -L "$LINK" ]
+  [ -z "$(grep "^link " "$MANIFEST" || true)" ]
+  grep -qxF "ExecStart=$XINIT -i default watch" "$SYSTEMD/xinit-watch@default.service"
 }
 
 @test "setup: --undo keeps a drop-in directory that holds another file" {
