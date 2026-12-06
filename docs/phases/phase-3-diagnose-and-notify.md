@@ -34,8 +34,9 @@ Taken before the work started:
 - **No `jcmd` in this phase**: thread dumps come from `kill -3` and the journal. The packages
   bring a JRE, and `jcmd` has to run as the user of the JVM, which would take a third request to
   root.
-- **The webhook URL is in a credentials file**, which `curl` reads itself: `xinit.conf` is
-  readable by everyone, and such a URL is a secret. It never goes on a command line.
+- **The webhook URL is in a credentials file**: `xinit.conf` is readable by everyone, and such
+  a URL is a secret. It never goes on a command line. (Changed with the webhook: xinit reads the
+  file and checks it, where `curl` was to read it itself.)
 - **`xinit db sanity` moves to Phase 6**: the SQL integrity script of 1.3 has nothing to do with
   diagnostics.
 - **XINIT-7: no logrotate snippet now.** The Debian packages log to the journal.
@@ -68,8 +69,9 @@ Built as [../reporting.md](../reporting.md) describes. What differs from the fir
 
 ### 3.2 Notifications (`lib/xinit/notify.sh`)
 
-The journal entry and the mail are done, as [../notifications.md](../notifications.md) describes.
-Decided with the project lead before the code:
+The journal entry, the mail and the webhook are done, as
+[../notifications.md](../notifications.md) describes. Decided with the project lead before the
+code:
 - **The mail of a restart leaves after the restart.** The report is built first and the journal
   entry is written first. The mail then says how the restart went, and a slow mail server does
   not lengthen the outage.
@@ -83,7 +85,24 @@ Decided with the project lead before the code:
 - **The maintenance reminder waits for `MAINT_REMINDER_AFTER`** (two hours), then comes every
   `MAINT_REMINDER`.
 
+- **The webhook (XINIT-27)** is on when its credentials file exists, with `WEBHOOK_FORMAT`
+  `generic`, `slack` or `matrix`:
+  - xinit reads the file itself and checks each line, so that a wrong one is told, and that
+    nothing unchecked reaches `curl`;
+  - a chat gets a short text, and the summary of the thread dumps stays in the mail and in
+    `generic`;
+  - `NOTIFY_REPEAT` counts for the mail and the webhook together, and a notification that one
+    of them took is sent;
+  - one webhook per instance;
+  - `xinit report --send` tells the webhook too.
+
 Found while coding:
+- A text for Slack has `&`, `<` and `>` replaced, as Slack asks, and is in a block shown as it
+  is: a line of the log of XWiki would else be read as a link or a mention.
+- `curl` follows no redirection unless told to, and exits 0 on an HTTP error: xinit reads the
+  status it prints.
+- Cutting a text at a number of bytes can cut a character in two, which is no longer JSON a
+  receiver takes: `iconv -c` removes what is left of it.
 - `curl` sends the message as it is: xinit writes the CR LF line ends itself. Without them a
   line that starts with a dot is not escaped either.
 - `curl` gives the mail server the name of the uploaded file as its own name (`EHLO`), unless
@@ -94,11 +113,9 @@ Found while coding:
   `-o MAIL=…` for one run.
 
 Still to do in this task:
-- `webhook`: a JSON POST to `WEBHOOK_URL`, with templates for generic, Slack/Mattermost and
-  Matrix. The secret comes from the credentials.
 - `xinit-notify@.service` builds a report of the crash.
-- `xinit setup` warns when the user of the job cannot read the netrc file of the mail server: the
-  job then sends without a login.
+- `xinit setup` warns when the user of the job cannot read the netrc file of the mail server, or
+  the credentials file of the webhook: the job then sends without a login, or to no webhook.
 
 ### 3.3 Prometheus textfile
 `--format prom`, plus `PROM_TEXTFILE_DIR`: after each `watch`, it writes `xinit.prom` atomically
@@ -115,4 +132,5 @@ Still to do in this task:
   known test passwords prove the redaction. (S-NOTIFY-01)
 - A kernel or heap OOM scenario gives a subject with `[OOM]`, and an old OOM from before the last
   start does **not**. (S-NOTIFY-02)
-- A webhook scenario sends a POST to a local `nc`/python listener, with the expected JSON.
+- A webhook scenario sends a POST to a listener in the test container, with the expected JSON.
+  (S-NOTIFY-03)

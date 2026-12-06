@@ -51,8 +51,8 @@ XINIT_WATCH_STUCK=1200
 declare -gA XINIT_WATCH_STATE=()
 # This run: ACTION (none, restart), REASON, FAILED (the failed checks, with their reasons),
 # FAILED_CHECKS (their names), UNKNOWN and UNKNOWN_CHECKS (the same for the checks that could
-# not tell), COOLDOWN_LEFT, RESTART_OK, REPORT, NOTIFIED (the event notified) and MAIL (what
-# became of its mail).
+# not tell), COOLDOWN_LEFT, RESTART_OK, REPORT, NOTIFIED (the event notified), MAIL and WEBHOOK
+# (what became of its mail and of its request to the webhook).
 declare -gA XINIT_WATCH=()
 
 # xinit_watch_state_file: print the path of the state file.
@@ -134,7 +134,7 @@ _xinit_watch_json() {
   [ -z "${XINIT_WATCH[REPORT]-}" ] || report="$(xinit_json_string "${XINIT_WATCH[REPORT]}")"
   [ -z "${XINIT_WATCH[RESTART_OK]-}" ] || ok="${XINIT_WATCH[RESTART_OK]}"
   [ -z "${XINIT_WATCH[NOTIFIED]-}" ] ||
-    notification="{\"event\":\"${XINIT_WATCH[NOTIFIED]}\",\"mail\":\"${XINIT_WATCH[MAIL]:-off}\"}"
+    notification="{\"event\":\"${XINIT_WATCH[NOTIFIED]}\",\"mail\":\"${XINIT_WATCH[MAIL]:-off}\",\"webhook\":\"${XINIT_WATCH[WEBHOOK]:-off}\"}"
   printf '"watch":{"action":"%s","reason":"%s","dry_run":%s,"failures":%s,"restart_after":%s,' \
     "${XINIT_WATCH[ACTION]}" "${XINIT_WATCH[REASON]}" "${XINIT_WATCH[DRY_RUN]}" \
     "${XINIT_WATCH_STATE[FAILURES]:-0}" "${XINIT_WATCH[RESTART_AFTER]:-0}"
@@ -250,7 +250,7 @@ _xinit_watch_decide() {
 }
 
 # _xinit_watch_notify <restart|flapping|cannot-check>: build a report, notify, and for a restart
-# do it. Returns 3 when a restart failed. A report or a mail that fails stops nothing.
+# do it. Returns 3 when a restart failed. A report, a mail or a webhook that fails stops nothing.
 _xinit_watch_notify() {
   local event="$1" message="${XINIT_WATCH[MESSAGE]}" rc=0
   # The report first: its thread dumps show what hangs, and are gone with the JVM. It is kept
@@ -278,8 +278,8 @@ _xinit_watch_notify() {
   fi
   ! xinit_notify_oom || XINIT_NOTIFY[OOM]=true
   XINIT_WATCH[NOTIFIED]="$event"
-  # The line in the log before the restart, the mail after: it says how the restart went, and a
-  # slow mail server does not make XWiki wait.
+  # The line in the log before the restart, the mail and the webhook after: they say how the
+  # restart went, and a slow server does not make XWiki wait.
   xinit_notify_journal "$event" "$message"
   if [ "$event" = restart ]; then
     if xinit_act_restart; then
@@ -297,8 +297,9 @@ _xinit_watch_notify() {
   elif [ "$event" = flapping ]; then
     XINIT_NOTIFY[TITLE]="XWiki still fails after restarts"
   fi
-  xinit_notify_mail "$event" "$message" || true
+  xinit_notify_deliver "$event" "$message" || true
   XINIT_WATCH[MAIL]="${XINIT_NOTIFY[MAIL]}"
+  XINIT_WATCH[WEBHOOK]="${XINIT_NOTIFY[WEBHOOK]}"
   xinit_report_release
   return "$rc"
 }
@@ -322,6 +323,7 @@ _xinit_watch_remind() {
   xinit_notify maintenance "In maintenance for $(xinit_duration_text "$((now - since))"), set by ${XINIT_MAINTENANCE[BY]:-unknown}${XINIT_MAINTENANCE[REASON]:+ (${XINIT_MAINTENANCE[REASON]})}: xinit does not restart XWiki. It ends in $(xinit_duration_text "$left"), or with 'xinit maint off'." || true
   XINIT_WATCH[NOTIFIED]=maintenance
   XINIT_WATCH[MAIL]="${XINIT_NOTIFY[MAIL]}"
+  XINIT_WATCH[WEBHOOK]="${XINIT_NOTIFY[WEBHOOK]}"
   # Also when the mail did not leave: the next reminder is not for the next minute.
   xinit_notify_remember maintenance "$since" "$now" 0 || true
 }

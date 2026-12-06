@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# Notifications: the line in the system log and the mail. Scenarios S-NOTIFY-* of docs/TESTING.md,
-# on fakes: curl is given each mail, and keeps it.
+# Notifications: the line in the system log, the mail and the webhook. Scenarios S-NOTIFY-* of
+# docs/TESTING.md, on fakes: curl is given each mail and each request to a webhook, and keeps it.
 
 load helpers
 
@@ -25,11 +25,26 @@ watch_at() {
 # notified: the event this run notified and what became of its mail, or nothing.
 notified() { json "d['watch']['notification'] and d['watch']['notification']['event'] + ' ' + d['watch']['notification']['mail']"; }
 
+# hooked: what became of the request to the webhook, for the event this run notified.
+hooked() { json "d['watch']['notification']['webhook']"; }
+
 # w <field>: a field of the "watch" member of the output.
 w() { json "d['watch']['$1']"; }
 
 # fields <event>: how many entries of the system log have this event.
 fields() { calls logger | grep -cx "XINIT_EVENT=$1" || true; }
+
+# libraries: source the libraries of xinit, as bin/xinit does, to call a function of theirs.
+# xinit then sets a trap of its own in place of the one bats tells a failed test with: put that
+# one back with `eval "$BATS_EXIT_TRAP"` once xinit was called.
+libraries() {
+  local lib
+  BATS_EXIT_TRAP="$(trap -p EXIT)"
+  for lib in core config parse result layout check state maint act checks/oom notify; do
+    # shellcheck disable=SC1090  # the libraries, as bin/xinit sources them
+    source "$XINIT_REPO/lib/xinit/$lib.sh"
+  done
+}
 
 # failing: from now on, XWiki does not answer.
 failing() { export FAKE_CURL_EXIT=28 FAKE_CURL_ERROR="Operation timed out"; }
@@ -119,6 +134,256 @@ MAIL=admin@example.org"
   [ "$(w action)" = restart ]
   [ "$(w failed_checks)" = "['oom']" ]
   [ "$(mail_header 1 Subject)" = "[xinit] [OOM] default on wiki1.example.org: XWiki restarted (oom)" ]
+}
+
+@test "S-NOTIFY-03 notify: a restart is posted to the webhook, as JSON with what the mail says" {
+  failing
+  webhook_file "# the receiver of the operations team" \
+    "https://hooks.example.org/xinit/T0p-S3cret?room=[ops]" 'X-Token: a "quoted" \ value'
+  conf <<<"RESTART_AFTER=1"
+  watch_at 0
+  [ "$status" -eq 0 ]
+  [ "$(w action)" = restart ]
+  [ "$(w restart_ok)" = True ]
+  [ "$(notified)" = "restart off" ]
+  [ "$(hooked)" = sent ]
+  [ "$(hooks)" = 1 ]
+  [ "$(mails)" = 0 ]
+  # Nothing but fixed options on the command line of curl: the URL is read from its input.
+  [ "$(calls curl | grep -- '--config')" = "-q -sS --max-time 30 --config -" ]
+  [ "$(hook_options 1)" = "url = \"https://hooks.example.org/xinit/T0p-S3cret?room=[ops]\"
+globoff
+proto = \"=http,https\"
+header = \"Content-Type: application/json\"
+header = \"X-Token: a \\\"quoted\\\" \\\\ value\"
+data-binary = \"@$(sed -n 's/^data-binary = "@\(.*\)"$/\1/p' "$FAKEBIN/hook-1.config")\"
+output = \"/dev/null\"
+write-out = \"%{http_code}\"" ]
+  [ "$(cat "$FAKEBIN/hook-1.mode")" = 600 ]
+  [ "$(hook 1 'sorted(d)')" = "['checks', 'event', 'held', 'host', 'instance', 'message', 'oom', 'report', 'status', 'subject', 'summary', 'time', 'title']" ]
+  [ "$(hook 1 'd["instance"], d["host"], d["event"], d["status"], d["oom"], d["held"]')" = "('default', 'wiki1.example.org', 'restart', 'crit', False, 0)" ]
+  [ "$(hook 1 'd["checks"]')" = "['http']" ]
+  [ "$(hook 1 'd["title"]')" = "XWiki restarted" ]
+  [ "$(hook 1 'd["subject"]')" = "[xinit] default on wiki1.example.org: XWiki restarted (http)" ]
+  [ "$(hook 1 'd["message"]')" = "http (timeout) failed in 1 runs in a row: restarting tomcat10.service
+The restart was done." ]
+  [ "$(hook 1 'd["time"]')" = "2027-01-15T08:00:00Z" ]
+  [ "$(hook 1 'd["report"]')" = "$(w report)" ]
+  [ "$(hook 1 '"Thread dumps: 3 " in d["summary"]')" = True ]
+  # The URL is a secret: it is in no log, and in nothing xinit keeps or prints.
+  run ! grep -rq "T0p-S3cret" "$FAKEBIN/logger.calls" "$XINIT_STATE_DIR"
+  # shellcheck disable=SC2154  # $stderr is set by bats' run
+  [[ "$output$stderr" != *"T0p-S3cret"* ]]
+  # The entry of the system log is the same as without a webhook.
+  [ "$(fields restart)" = 1 ]
+  # Nothing is left behind.
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "S-NOTIFY-03 notify: for a chat, the text is short: what happened and the results of the checks" {
+  failing
+  webhook_file "https://hooks.example.org/services/T0p/S3cret"
+  conf <<<"RESTART_AFTER=1
+WEBHOOK_FORMAT=slack"
+  watch_at 0
+  [ "$(hooked)" = sent ]
+  [ "$(hook 1 'sorted(d)')" = "['text']" ]
+  [ "$(hook 1 'd["text"].split("\n")[0]')" = "[xinit] default on wiki1.example.org: XWiki restarted (http)" ]
+  [ "$(hook 1 'd["text"].split("\n")[1:4]')" = "['\`\`\`', 'http (timeout) failed in 1 runs in a row: restarting tomcat10.service', 'The restart was done.']" ]
+  [ "$(hook 1 'd["text"].split("\n")[-1]')" = '```' ]
+  [ "$(hook 1 '[l for l in d["text"].split("\n") if l.startswith("crit ")][0].split()[:2]')" = "['crit', 'http']" ]
+  [ "$(hook 1 '"Report: " + "'"$(w report)"'" in d["text"].split("\n")')" = True ]
+  # The summary of the thread dumps is for the mail.
+  [ "$(hook 1 '"Thread dumps" in d["text"]')" = False ]
+}
+
+@test "S-NOTIFY-03 notify: for Matrix, a PUT with a transaction of its own and the token in a header" {
+  failing
+  webhook_file "https://matrix.example.org/_matrix/client/v3/rooms/%21abc%3Aexample.org/send/m.room.message/" \
+    "Authorization: Bearer syt_S3cretToken"
+  conf <<<"RESTART_AFTER=1
+COOLDOWN=0
+MAX_RESTARTS=10
+NOTIFY_REPEAT=0
+WEBHOOK_FORMAT=matrix"
+  watch_at 0
+  watch_at 60
+  [ "$(hooked)" = sent ]
+  [ "$(hooks)" = 2 ]
+  hook_options 1 | grep -qx 'request = "PUT"'
+  hook_options 1 | grep -qxF 'header = "Authorization: Bearer syt_S3cretToken"'
+  hook_options 1 | grep -qxE 'url = "https://matrix\.example\.org/_matrix/client/v3/rooms/%21abc%3Aexample\.org/send/m\.room\.message/xinit-1800000000-[0-9]+-[0-9]+"'
+  # A transaction is sent once.
+  [ "$(hook_options 1 | grep '^url')" != "$(hook_options 2 | grep '^url')" ]
+  [ "$(hook 1 'sorted(d)')" = "['body', 'msgtype']" ]
+  [ "$(hook 1 'd["msgtype"]')" = "m.text" ]
+  [ "$(hook 1 'd["body"].split("\n")[:2]')" = "['[xinit] default on wiki1.example.org: XWiki restarted (http)', 'http (timeout) failed in 1 runs in a row: restarting tomcat10.service']" ]
+  run ! grep -rq "S3cretToken" "$FAKEBIN/logger.calls" "$XINIT_STATE_DIR"
+}
+
+@test "S-NOTIFY-03 notify: NOTIFY_REPEAT counts for the mail and the webhook together" {
+  failing
+  webhook_file "https://hooks.example.org/xinit/T0p-S3cret"
+  conf <<<"RESTART_AFTER=1
+COOLDOWN=20min
+MAX_RESTARTS=10
+MAIL=admin@example.org"
+  # The mail server is down: the webhook took it, and that counts.
+  FAKE_SMTP_EXIT=7 watch_at 0
+  [ "$(notified)" = "restart failed" ]
+  [ "$(hooked)" = sent ]
+  watch_at 1200
+  [ "$(notified)" = "restart held" ]
+  [ "$(hooked)" = held ]
+  [ "$(hooks)" = 1 ]
+  watch_at 3600
+  [ "$(notified)" = "restart sent" ]
+  [ "$(hooked)" = sent ]
+  [ "$(hook 2 'd["held"]')" = 1 ]
+  [ "$(mails)" = 2 ]
+  # Neither took it: the next one is not held back.
+  FAKE_SMTP_EXIT=7 FAKE_HOOK_EXIT=6 watch_at 7200
+  [ "$(notified)" = "restart failed" ]
+  [ "$(hooked)" = failed ]
+  watch_at 8400
+  [ "$(notified)" = "restart sent" ]
+  [ "$(hooked)" = sent ]
+}
+
+@test "S-NOTIFY-03 notify: a webhook that fails does not stop the restart, and its URL is not logged" {
+  failing
+  webhook_file "https://hooks.example.org/xinit/T0p-S3cret"
+  conf <<<"RESTART_AFTER=1
+COOLDOWN=0
+MAX_RESTARTS=10"
+  FAKE_HOOK_EXIT=6 FAKE_HOOK_ERROR="Could not resolve host: hooks.example.org in https://hooks.example.org/xinit/T0p-S3cret" watch_at 0
+  [ "$status" -eq 0 ]
+  [ "$(w restart_ok)" = True ]
+  [ "$(hooked)" = failed ]
+  [[ "$(calls logger)" == *"instance default: webhook not sent: curl failed with status 6: Could not resolve host: hooks.example.org in (the URL)"* ]]
+  run ! grep -q "T0p-S3cret" "$FAKEBIN/logger.calls"
+  [ -z "$(ls -A "$TMPDIR")" ]
+  # An answer that is not a success is a failure: an error, or a redirection, which is not followed.
+  FAKE_HOOK_CODE=404 watch_at 60
+  [ "$(hooked)" = failed ]
+  [[ "$(calls logger)" == *"webhook not sent: the server answered 404"* ]]
+  FAKE_HOOK_CODE=302 watch_at 120
+  [ "$(hooked)" = failed ]
+  FAKE_HOOK_CODE=204 watch_at 180
+  [ "$(hooked)" = sent ]
+}
+
+@test "S-NOTIFY-03 notify: a crash and a maintenance that lasts are posted too" {
+  webhook_file "https://hooks.example.org/xinit/T0p-S3cret"
+  printf '%s\n' "tomcat10.service: Failed with result 'oom-kill'." >"$BATS_TEST_TMPDIR/journal"
+  FAKE_JOURNAL_UNIT="$BATS_TEST_TMPDIR/journal" run "$XINIT" notify crash
+  [ "$status" -eq 0 ]
+  [ "$(hook 1 'd["event"], d["oom"], d["status"], d["checks"], d["report"], d["summary"]')" = "('crash', True, 'crit', [], None, '')" ]
+  FAKE_JOURNAL_UNIT="$BATS_TEST_TMPDIR/journal" run "$XINIT" notify crash
+  [ "$(hooks)" = 1 ]
+  FAKE_HOOK_CODE=500 XINIT_TEST_NOW=$((NOW + 3600)) run "$XINIT" notify crash
+  [ "$status" -eq 3 ]
+  run "$XINIT" maint on --for 4h
+  watch_at 7200
+  [ "$(notified)" = "maintenance off" ]
+  [ "$(hooked)" = sent ]
+  [ "$(hook 3 'd["event"], d["title"], d["status"]')" = "('maintenance', 'still in maintenance', None)" ]
+}
+
+@test "S-NOTIFY-03 report: --send posts to the webhook, with or without MAIL" {
+  webhook_file "https://hooks.example.org/xinit/T0p-S3cret"
+  run --separate-stderr "$XINIT" report --send --format json
+  [ "$status" -eq 0 ]
+  [ "$(json 'd["mail"], d["webhook"]')" = "('off', 'sent')" ]
+  [ "$(hook 1 'd["event"], d["report"]')" = "('report', '$(json 'd["report"]')')" ]
+  # Each time: someone asks.
+  run --separate-stderr "$XINIT" -o MAIL=admin@example.org report --send --format json
+  [ "$(json 'd["mail"], d["webhook"]')" = "('sent', 'sent')" ]
+  [ "$(hooks)" = 2 ]
+  FAKE_HOOK_CODE=403 run --separate-stderr "$XINIT" report --send --format json
+  [ "$status" -eq 3 ]
+  [ "$(json 'd["webhook"]')" = failed ]
+  [ -f "$(json 'd["report"]')" ]
+  # Without --send, nothing is posted.
+  run --separate-stderr "$XINIT" report --format json
+  [ "$(json 'd["mail"], d["webhook"]')" = "(None, None)" ]
+  [ "$(hooks)" = 3 ]
+}
+
+@test "S-NOTIFY-03 notify: what a chat reads as markup, and what is not text, does not reach it" {
+  local long
+  libraries
+  webhook_file "https://hooks.example.org/services/T0p/S3cret"
+  # shellcheck disable=SC2034  # read by the libraries
+  XINIT_INSTANCE=default
+  # shellcheck disable=SC2034  # read by the libraries
+  XINIT_CFG[WEBHOOK_FORMAT]=slack XINIT_CFG[STATE_DIR]="$XINIT_STATE_DIR"
+  xinit_notify_config
+  long="$(printf 'x%.0s' {1..5000})"
+  xinit_notify_reset
+  XINIT_NOTIFY[TITLE]="a title"
+  xinit_notify_deliver restart $'a <!channel> & <https://example.org|link> ```\n@here \033[31m\001 caf\xc3\xa9 \xff\xfe\n'"$long"
+  eval "$BATS_EXIT_TRAP"
+  [ "${XINIT_NOTIFY[WEBHOOK]}" = sent ]
+  [ "$(hook 1 'd["text"].split("\n")[2]')" = "a &lt;!channel&gt; &amp; &lt;https://example.org|link&gt; '''" ]
+  # What is left of the text is in a block that a chat shows as it is.
+  [ "$(hook 1 'd["text"].count(chr(96) * 3)')" = 2 ]
+  [ "$(hook 1 'd["text"].split("\n")[3] == "@here  [31m  caf\u00e9 "')" = True ]
+  # Cut, and said so.
+  [ "$(hook 1 'len(d["text"]) < 3100')" = True ]
+  [ "$(hook 1 'd["text"].split("\n")[-2]')" = "[cut]" ]
+  [ "$(LC_ALL=C grep -c $'[\001-\011\013-\037]' "$FAKEBIN/hook-1.json")" = 0 ]
+}
+
+@test "S-NOTIFY-03 notify: a wrong webhook stops watch before it does anything, without showing the URL" {
+  local bad
+  failing
+  conf <<<"RESTART_AFTER=1"
+  for bad in "ftp://hooks.example.org/T0p-S3cret" "hooks.example.org/T0p-S3cret" \
+    "https://hooks.example.org/T0p S3cret" 'https://hooks.example.org/T0p-S3cret"' \
+    'https://hooks.example.org/T0p-S3cret\' "https://hooks.example.org/{T0p-S3cret}"; do
+    webhook_file "$bad"
+    watch_at 0
+    [ "$status" -eq 3 ] || { echo "accepted: $bad"; false; }
+    [ -z "$output" ]
+    # shellcheck disable=SC2154  # $stderr is set by bats' run
+    [[ "$stderr" != *"S3cret"* ]]
+  done
+  # A header is "Name: value", and nothing that curl would read from a file.
+  for bad in "@/etc/passwd" "X-Token" "X Token: 1" ": 1" $'X-Token: a\tb'; do
+    webhook_file "https://hooks.example.org/T0p-S3cret" "$bad"
+    watch_at 0
+    [ "$status" -eq 3 ] || { echo "accepted: $bad"; false; }
+  done
+  # A file with no URL.
+  webhook_file "# later"
+  watch_at 0
+  [ "$status" -eq 3 ]
+  # A URL of Matrix ends where the transaction goes.
+  webhook_file "https://matrix.example.org/_matrix/client/v3/rooms/%21abc/send/m.room.message?access_token=S3cret"
+  XINIT_WEBHOOK_FORMAT=matrix watch_at 0
+  [ "$status" -eq 3 ]
+  [[ "$stderr" != *"S3cret"* ]]
+  webhook_file "https://hooks.example.org/T0p-S3cret"
+  for bad in "WEBHOOK_FORMAT=teams" "WEBHOOK_CREDENTIALS=relative" \
+    "WEBHOOK_CREDENTIALS=$BATS_TEST_TMPDIR/missing"; do
+    conf <<<"RESTART_AFTER=1
+$bad"
+    watch_at 0
+    [ "$status" -eq 3 ] || { echo "accepted: $bad"; false; }
+  done
+  [ "$(hooks)" = 0 ]
+  [ -z "$(calls systemctl | grep '^restart ' || true)" ]
+  [ ! -e "$STATE_DIR/state" ]
+  # A file named in the configuration, and no file: no webhook.
+  cp "$XINIT_CONF_DIR/credentials/webhook" "$BATS_TEST_TMPDIR/my hook"
+  rm "$XINIT_CONF_DIR/credentials/webhook"
+  conf <<<"RESTART_AFTER=1
+COOLDOWN=0"
+  watch_at 0
+  [ "$(hooked)" = off ]
+  XINIT_WEBHOOK_CREDENTIALS="$BATS_TEST_TMPDIR/my hook" watch_at 60
+  [ "$(hooked)" = sent ]
 }
 
 @test "S-NOTIFY-04 notify: the same notification is not mailed again within NOTIFY_REPEAT" {
@@ -478,11 +743,8 @@ $bad"
 }
 
 @test "notify: what is not plain text reaches neither a header nor a long line" {
-  local lib long
-  for lib in core config parse result layout check state maint act checks/oom notify; do
-    # shellcheck disable=SC1090  # the libraries, as bin/xinit sources them
-    source "$XINIT_REPO/lib/xinit/$lib.sh"
-  done
+  local long
+  libraries
   # shellcheck disable=SC2034  # read by the libraries
   XINIT_INSTANCE=default
   # shellcheck disable=SC2034  # read by the libraries
@@ -492,7 +754,8 @@ $bad"
   xinit_notify_reset
   XINIT_NOTIFY[TITLE]=$'a title\r\nBcc: thief@example.org'
   XINIT_NOTIFY[CHECKS]=$'http\r\nBcc:' XINIT_NOTIFY[BODY]="$long"$'\n.\nsecond \033[31m line\r'
-  xinit_notify_mail restart $'a message\r\nBcc: thief@example.org'
+  xinit_notify_deliver restart $'a message\r\nBcc: thief@example.org'
+  eval "$BATS_EXIT_TRAP"
   [ "${XINIT_NOTIFY[MAIL]}" = sent ]
   # One Subject line, and no header a remote user could have added.
   [ "$(mail 1 | sed -n '1,/^$/p' | grep -c '^Bcc')" = 0 ]

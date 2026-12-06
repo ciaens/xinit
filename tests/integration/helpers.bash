@@ -344,6 +344,55 @@ mail_attachment() {
     base64 -d >/root/xinit-test-attached.tar.gz && echo /root/xinit-test-attached.tar.gz"
 }
 
+# A receiver of webhooks in the container, which keeps what it is given:
+# tests/integration/stub-http.pl.
+XT_HOOK_DIR=/root/xinit-test-hook
+# shellcheck disable=SC2034  # read by the tests
+XT_HOOK_URL=http://127.0.0.1:2580
+
+# hook_start [<status>]: start it, with no request kept. It answers 200, or the status.
+hook_start() {
+  in_env_sh "systemctl stop xinit-test-hook.service 2>/dev/null
+    systemctl reset-failed xinit-test-hook.service 2>/dev/null
+    rm -rf $XT_HOOK_DIR && mkdir -m 700 $XT_HOOK_DIR &&
+    systemd-run --quiet --unit xinit-test-hook.service \
+      perl /src/xinit/tests/integration/stub-http.pl 2580 $XT_HOOK_DIR ${1:-} &&
+    for try in \$(seq 20); do
+      (exec 3<>/dev/tcp/127.0.0.1/2580) 2>/dev/null && exit 0
+      sleep 0.5
+    done
+    exit 1"
+}
+
+# hook_stop: stop it, and forget its requests.
+hook_stop() {
+  in_env_sh "systemctl stop xinit-test-hook.service 2>/dev/null
+    systemctl reset-failed xinit-test-hook.service 2>/dev/null
+    rm -rf $XT_HOOK_DIR; true"
+}
+
+# hooks: how many requests it was given.
+hooks() { in_env_sh "ls $XT_HOOK_DIR 2>/dev/null | grep -c '^request-[0-9]*\.head\$' || true"; }
+
+# hook_head <n>: the first line and the headers of the nth request.
+hook_head() { in_env cat "$XT_HOOK_DIR/request-$1.head"; }
+
+# hook <n> <python expression on d>: evaluate it on what the nth request carried, parsed as JSON,
+# and print the result.
+hook() {
+  in_env cat "$XT_HOOK_DIR/request-$1.body" | python3 -c '
+import json, sys
+d = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+r = eval(sys.argv[1])
+print("" if r is None else r)' "$2"
+}
+
+# webhook_file <line>...: write the credentials file of the webhook: its URL, then its headers.
+webhook_file() {
+  printf '%s\n' "$@" | in_env_sh "mkdir -p $XT_XINIT_CONF_DIR/credentials && umask 077 &&
+    cat > $XT_XINIT_CONF_DIR/credentials/webhook"
+}
+
 # host_name: the name of the container, as bash has it.
 host_name() { in_env_sh 'echo "$HOSTNAME"'; }
 

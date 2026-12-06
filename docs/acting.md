@@ -76,9 +76,9 @@ uses `systemctl start xinit-watch@<instance>.service`, or `xinit watch --dry-run
 - When the unit stops for another reason than being asked to, its `ExecStopPost=` starts
   `xinit-notify@<instance>.service`. This happens at once, not at the next run of the job. A
   restart someone asks for is not notified, nor one the job asked for. The notification is an
-  entry in the system log, and a mail when `MAIL` is set: see
-  [notifications.md](notifications.md). Crashes that follow each other within `NOTIFY_REPEAT`
-  give one mail.
+  entry in the system log, a mail when `MAIL` is set, and a request to the webhook when there is
+  one: see [notifications.md](notifications.md). Crashes that follow each other within
+  `NOTIFY_REPEAT` give one mail and one request.
 - After each start, whoever started it, `ExecStartPost=` starts the warm-up: `xinit warmup`
   requests each URL of `WARMUP_URLS` until it answers 200, for `WARMUP_TIMEOUT` at most. Without
   `WARMUP_URLS` it requests the page of the http check. It does not delay the start of XWiki.
@@ -100,7 +100,8 @@ One run:
 1. takes the lock of the instance, or ends at once when another run holds it;
 2. runs the checks of `CHECKS`, and those of `ACT_ON`;
 3. counts the runs in a row in which a check of `ACT_ON` was `crit`;
-4. at `RESTART_AFTER` such runs, stores a report, restarts XWiki, then mails what it did.
+4. at `RESTART_AFTER` such runs, stores a report, restarts XWiki, then mails what it did, and
+   tells the webhook.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -132,7 +133,7 @@ The output is the one of `xinit check`, plus what the run did. In JSON, the `wat
 | `cooldown_remaining_seconds` | with the reason `cooldown` |
 | `restart_ok` | `true` or `false` after a restart, else `null` |
 | `report` | the archive of the report, else `null` |
-| `notification` | `{"event": …, "mail": …}` when this run notified something, else `null`: see [notifications.md](notifications.md) |
+| `notification` | `{"event": …, "mail": …, "webhook": …}` when this run notified something, else `null`: see [notifications.md](notifications.md) |
 
 | Reason | Action | Meaning |
 |---|---|---|
@@ -158,8 +159,8 @@ The output is the one of `xinit check`, plus what the run did. In JSON, the `wat
 - What a run decides is recorded in the system log (`journalctl -t xinit`): each failed run, each
   restart, and the first healthy run after failures. A restart, the `flapping` stop and
   `cannot-check` are also notifications, each with a report: an entry with fields in the same
-  log, and a mail when `MAIL` is set. The mail of a restart leaves after the restart, and a mail
-  that cannot be sent stops nothing.
+  log, a mail when `MAIL` is set, and a request to the webhook when there is one. The mail and
+  the request of a restart leave after the restart, and one that cannot be sent stops nothing.
 - While a maintenance is on, a run reminds of it: first when it has lasted
   `MAINT_REMINDER_AFTER`, then every `MAINT_REMINDER`.
 
@@ -214,7 +215,7 @@ for `status`, and never a wrong "off".
 |---|---|---|
 | `<STATE_DIR>/<instance>/maintenance` | the maintenance | `xinit maint` |
 | `<STATE_DIR>/<instance>/state` | the count of failed runs, the times of the restarts | `xinit watch` |
-| `<STATE_DIR>/<instance>/notify` | when each event was last mailed, and how many mails were held back since | `xinit watch`, `xinit notify` |
+| `<STATE_DIR>/<instance>/notify` | when each event was last sent, by mail or to the webhook, and how many were held back since | `xinit watch`, `xinit notify` |
 | `<STATE_DIR>/<instance>/reports/report-*.tar.gz` | the last `REPORT_KEEP` reports | `xinit watch`, `xinit report` |
 | `<RUN_DIR>/<instance>/lock` | the lock of one `xinit watch` run | `xinit watch` |
 

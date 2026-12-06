@@ -19,12 +19,13 @@ hardening.
   - `acting.md` is the reference of `xinit setup`, `xinit watch` and `xinit maint`, and of the
     state and lock of an instance;
   - `reporting.md` is the reference of `xinit report`;
-  - `notifications.md` is the reference of the notifications: the journal entries and the mail.
+  - `notifications.md` is the reference of the notifications: the journal entries, the mail and
+    the webhook.
 
 What exists: `xinit layout` and `xinit check` (Phase 1), which only read, `xinit maint`,
 `xinit watch` and `xinit setup` (Phase 2), with the commands the installed units run (`act`,
-`notify`, `warmup`), and `xinit report` with the notifications by mail (Phase 3, in progress:
-webhook and metrics are still to do).
+`notify`, `warmup`), and `xinit report` with the notifications by mail and to a webhook (Phase 3,
+in progress: metrics are still to do).
 
 Load the XWiki plugin from https://github.com/xwiki/xwiki-dev-llm (clone it, then
 `claude plugin marketplace add <clone>` and `claude plugin install xwiki@xwiki-dev-llm`). It holds
@@ -88,8 +89,10 @@ tests/fixtures/collect.sh                       # rebuild tests/fixtures/ from t
     the command ends, also when it fails.
   - A function that removes temporary files at the end is registered with `xinit_on_exit`:
     there is one `EXIT` trap, in `lib/xinit/core.sh`.
-  - What `curl` needs to send a mail goes on its standard input (`--config -`), after it was
-    checked: an address, a URL or a path never goes on its command line.
+  - What `curl` needs to send a mail or to call a webhook goes on its standard input
+    (`--config -`), after it was checked: an address, a URL or a path never goes on its command
+    line.
+  - The URL and the headers of a webhook are secrets: they are in no log and in no error.
   - The time comes from `xinit_now`, so that tests can set it with `XINIT_TEST_NOW`.
   - `kill` is a bash builtin, which a unit test cannot replace: send signals with `xinit_signal`.
     A unit test must never signal a real process: the PIDs of the fixtures are not ours.
@@ -97,6 +100,9 @@ tests/fixtures/collect.sh                       # rebuild tests/fixtures/ from t
   does not list every key with its real default.
 - **Unit test fakes**: a fake that xinit runs through `env -i` gets no variable of the test: write
   paths out in its body (`"... >'$FAKEBIN/x'"`), never `"$FAKEBIN"` to be expanded when it runs.
+- **Unit tests that source the libraries**: xinit sets an `EXIT` trap in place of the one bats
+  tells a failure with, and a test that fails then has no result at all. Put the trap of bats
+  back once xinit was called (`libraries` in `tests/unit/notify.bats`).
 - **Tests**: assert on xinit's machine output (`--format json`, exit codes), never on human-readable
   text. For a check result, assert its `status` and its `reason`. Each xinit scenario test starts with its scenario id from `docs/TESTING.md`. A scenario
   whose phase is not implemented calls `skip "Phase N"`.
@@ -143,6 +149,12 @@ These are verified on XWiki 18.9.0 / 17.10 with the Debian packages. The details
 - `curl` sends a mail as the file is: it adds no CR, and only escapes a leading dot after a
   CR LF. Without a path in the `smtp://` URL, it gives the server the name of the uploaded file
   as its host name. It reads an SMTP login from `--netrc-file`.
+- `curl` follows no redirection unless told to, and exits 0 on an HTTP error unless told to
+  fail: xinit reads the status from `write-out`. It expands `[…]` and `{…}` in a URL unless
+  `globoff` is set.
+- `iconv -c` exits 1 when it removed something, and still prints the rest.
+- Slack asks to replace `&`, `<` and `>` in the text of a message; Mattermost takes the payload
+  of a Slack incoming webhook.
 - `logger --journald` reads `FIELD=value` lines from its standard input, and succeeds without a
   word when there is no journal.
 - bash keeps a `HOSTNAME` it finds in its environment: a unit test sets the host name that way.

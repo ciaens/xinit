@@ -189,7 +189,8 @@ show. The reference is [reporting.md](reporting.md).
 
 A mail carries the summary (lines of 900 characters at most) plus the archive when it is small
 enough. It is sent by `curl` over SMTP, since the periodic job may gain no privilege and the
-`sendmail` of a mail server needs one. Webhooks carry the summary only. The reference is
+`sendmail` of a mail server needs one. A webhook gets the same as JSON, or as a short text for a chat, without
+the archive: its URL is a secret, read from a credentials file. The reference is
 [notifications.md](notifications.md).
 
 ### 3.6 systemd integration (`xinit setup`)

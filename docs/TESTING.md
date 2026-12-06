@@ -237,7 +237,7 @@ DESIGN.md's statuses and exit codes: 0 ok, 1 warn, 2 crit, 3 unknown.
 | S-REPORT-06 | 3 | after `xinit setup`, `xinit report` by root | the archive is stored by the user of the job, and belongs to it |
 | S-NOTIFY-01 | 3 | requests that do not end, `RESTART_AFTER=1`, a mail server that keeps its mails | XWiki is restarted; one mail, sent after the restart; the subject has the instance, the host and the check; lines end with CR LF and are ≤ 900 chars; the summary has the thread dumps, the URLs and the database; the report is attached; the database password is nowhere; the journal entry has its fields |
 | S-NOTIFY-02 | 3 | heap OOM + restart, then a report by mail | the subject has `[OOM]`; after the restart it no longer has |
-| S-NOTIFY-03 | 3 | webhook to a local listener | one POST, valid JSON |
+| S-NOTIFY-03 | 3 | a page that always answers 503, `RESTART_AFTER=1`, a receiver of webhooks that keeps its requests | XWiki is restarted; one `POST`, with the header of the credentials file and JSON that says what the mail says; the URL and the header are in no log; `slack` gives a short text, `matrix` a `PUT` with a transaction; a receiver that answers 403 gives exit 3 to `report --send` |
 | S-NOTIFY-04 | 3 | the same notification twice within `NOTIFY_REPEAT` | one mail, two journal entries; `NOTIFY_REPEAT=0` mails each one |
 | S-NOTIFY-05 | 3 | no mail server | XWiki is restarted all the same; the journal says the mail was not sent |
 | S-NOTIFY-06 | 3 | a maintenance that lasts | no reminder before `MAINT_REMINDER_AFTER`; then one per `MAINT_REMINDER` |

@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# Notifications on a real installation, run by root, with a mail server in the container that
-# keeps what it is given. Scenarios S-NOTIFY-* of docs/TESTING.md. The mails of the units that
+# Notifications on a real installation, run by root, with a mail server and a receiver of
+# webhooks in the container that keep what they are given. Scenarios S-NOTIFY-* of docs/TESTING.md. The mails of the units that
 # `xinit setup` installs are in 60-setup.bats.
 
 load helpers
@@ -21,6 +21,7 @@ setup() {
 
 teardown() {
   smtp_stop
+  hook_stop
   heal_all
   in_env rm -rf /var/lib/xinit /run/xinit /root/xinit-test-report /root/xinit-test-password
   wait_healthy 300
@@ -53,6 +54,9 @@ w() { json "d['watch']['$1']"; }
 
 # notified: the event this run notified and what became of its mail, or nothing.
 notified() { json "d['watch']['notification'] and d['watch']['notification']['event'] + ' ' + d['watch']['notification']['mail']"; }
+
+# hooked: what became of the request to the webhook, for the event this run notified.
+hooked() { json "d['watch']['notification']['webhook']"; }
 
 @test "S-NOTIFY-01 a hung XWiki is restarted, and one mail tells it with the report and no secret" {
   local password start attached first
@@ -120,6 +124,58 @@ notified() { json "d['watch']['notification'] and d['watch']['notification']['ev
   [ "$status" -eq 0 ]
   [ "$(json 'd["oom"]')" = False ]
   [ "$(mail_header 2 Subject)" = "[xinit] default on $HOST: report" ]
+}
+
+@test "S-NOTIFY-03 a restart is posted to the webhook, in each format, and its URL is in no log" {
+  local start pid
+  pid="$(jvm_pid)"
+  hook_start
+  webhook_file "# the receiver of the test" "$XT_HOOK_URL/hook/T0p-S3cretPath?room=[ops]" \
+    "X-Xinit-Test: Sm7pSecret99"
+  start="$(date +%s)"
+  watch -o RESTART_AFTER=1 -o "HTTP_PATH=$(fault_url 'action=status&code=503')"
+  [ "$status" -eq 0 ]
+  [ "$(w action)" = restart ]
+  [ "$(w restart_ok)" = True ]
+  [ "$(notified)" = "restart sent" ]
+  [ "$(hooked)" = sent ]
+  # One request, with the header of the file, and JSON that says what the mail says.
+  [ "$(hooks)" = 1 ]
+  [ "$(hook_head 1 | head -n 1)" = "POST /hook/T0p-S3cretPath?room=[ops] HTTP/1.1" ]
+  hook_head 1 | grep -qix "Content-Type: application/json"
+  hook_head 1 | grep -qx "X-Xinit-Test: Sm7pSecret99"
+  [ "$(hook 1 'd["instance"], d["host"], d["event"], d["title"], d["checks"], d["status"], d["oom"]')" = "('default', '$HOST', 'restart', 'XWiki restarted', ['http'], 'crit', False)" ]
+  [ "$(hook 1 'd["subject"]')" = "$(mail_header 1 Subject)" ]
+  [ "$(hook 1 'd["report"]')" = "$(w report)" ]
+  [ "$(hook 1 'd["message"].split("\n")[-1]')" = "The restart was done." ]
+  [ "$(hook 1 '"Thread dumps: " in d["summary"]')" = True ]
+  # The URL and the header are secrets: the system log has neither, and nothing is left behind.
+  [ "$(in_env_sh "journalctl --since @$start -o cat | grep -c 'S3cretPath\|Sm7pSecret99' || true")" = 0 ]
+  [ -z "$(in_env_sh "ls -d /tmp/xinit-hook.* 2>/dev/null")" ]
+  wait_healthy 300
+  [ "$(jvm_pid)" != "$pid" ]
+  # For a chat: a short text.
+  report --send -o WEBHOOK_FORMAT=slack
+  [ "$status" -eq 0 ]
+  [ "$(json 'd["webhook"]')" = sent ]
+  [ "$(hook 2 'sorted(d)')" = "['text']" ]
+  [ "$(hook 2 'd["text"].split("\n")[0]')" = "[xinit] default on $HOST: report" ]
+  [ "$(hook 2 '"Thread dumps" in d["text"]')" = False ]
+  # For Matrix: a PUT with a transaction of its own, and the token in a header.
+  webhook_file "$XT_HOOK_URL/_matrix/client/v3/rooms/%21room%3Aexample.org/send/m.room.message" \
+    "Authorization: Bearer Sm7pSecret99"
+  report --send -o WEBHOOK_FORMAT=matrix
+  [ "$status" -eq 0 ]
+  [[ "$(hook_head 3 | head -n 1)" =~ ^PUT\ /_matrix/client/v3/rooms/%21room%3Aexample\.org/send/m\.room\.message/xinit-[0-9]+-[0-9]+-[0-9]+\ HTTP/1\.1$ ]]
+  hook_head 3 | grep -qx "Authorization: Bearer Sm7pSecret99"
+  [ "$(hook 3 'd["msgtype"]')" = m.text ]
+  # A receiver that refuses: the report is stored and mailed, and the exit code tells.
+  hook_start 403
+  report --send
+  [ "$status" -eq 3 ]
+  [ "$(json 'd["mail"]') $(json 'd["webhook"]')" = "sent failed" ]
+  in_env test -s "$(json 'd["report"]')"
+  in_env_sh "journalctl -t xinit --since @$start -o cat | grep -q 'webhook not sent: the server answered 403'"
 }
 
 @test "S-NOTIFY-04 the same notification is mailed once within NOTIFY_REPEAT" {

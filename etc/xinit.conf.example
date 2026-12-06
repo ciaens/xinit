@@ -116,7 +116,7 @@
 # ---- Notifications ----------------------------------------------------------------------------
 # What xinit does is always a line in the system log (journalctl -t xinit). A restart, restarts
 # that did not help, checks that cannot tell any more, a crash and a maintenance that lasts are
-# also mailed, with the report, when MAIL is set.
+# also mailed, with the report, when MAIL is set, and sent to a webhook when it has its file.
 
 # Who gets the mails: addresses separated by spaces or commas. Empty: no mail.
 #MAIL=
@@ -134,8 +134,21 @@
 #MAIL_SMTP_NETRC=
 # A report larger than this, in kilobytes, is not attached to the mail. 0: never attach.
 #MAIL_ATTACH_MAX=5000
-# The same notification is not mailed again within this time: the next mail says how many were
-# held back. The line in the system log is always written.
+# A webhook gets each notification when its file exists: /etc/xinit/credentials/webhook, or the
+# file named here. The first line of the file is the URL, which is a secret: keep the file
+# readable by the user running xinit only (chmod 600). The next lines, if any, are HTTP headers
+# to send with it (Authorization: Bearer <token>). Lines that start with # are skipped.
+#WEBHOOK_CREDENTIALS=
+# What the webhook is sent.
+#   generic: a JSON object with every field (instance, host, event, title, message, checks,
+#            status, oom, time, report, summary).
+#   slack:   {"text": ...} with a short text, for Slack and Mattermost.
+#   matrix:  a short text for a room of a Matrix server. The URL then is
+#            https://<server>/_matrix/client/v3/rooms/<room id>/send/m.room.message
+#            and the file has the line "Authorization: Bearer <access token>".
+#WEBHOOK_FORMAT=generic
+# The same notification is not sent again within this time, by mail or to the webhook: the next
+# one says how many were held back. The line in the system log is always written.
 #NOTIFY_REPEAT=1h
 
 # ---- What `xinit setup` installs ----------------------------------------------------------------

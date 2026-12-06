@@ -704,15 +704,17 @@ xinit_report_release() {
   XINIT_REPORT[HOLD]=""
 }
 
-# _xinit_report_json [what became of the mail]: print the result of `xinit report` as JSON.
+# _xinit_report_json [what became of the mail] [and of the webhook]: print the result of
+# `xinit report` as JSON.
 _xinit_report_json() {
   local section sep=""
-  local mail=null
+  local mail=null hook=null
   [ -z "${1:-}" ] || mail="\"$1\""
-  printf '{"instance":%s,"report":%s,"status":"%s","oom":%s,"deadlock":%s,"thread_dumps":%s,"mail":%s,"sections":{' \
+  [ -z "${2:-}" ] || hook="\"$2\""
+  printf '{"instance":%s,"report":%s,"status":"%s","oom":%s,"deadlock":%s,"thread_dumps":%s,"mail":%s,"webhook":%s,"sections":{' \
     "$(xinit_json_string "$XINIT_INSTANCE")" "$(xinit_json_string "${XINIT_REPORT[FILE]}")" \
     "$(xinit_results_status)" "${XINIT_REPORT[OOM]}" "${XINIT_REPORT[DEADLOCK]:-false}" \
-    "${XINIT_REPORT[DUMPS]:-0}" "$mail"
+    "${XINIT_REPORT[DUMPS]:-0}" "$mail" "$hook"
   for section in "${XINIT_REPORT_SECTIONS[@]}"; do
     printf '%s"%s":%s' "$sep" "${section%%$'\t'*}" "$(xinit_json_string "${section#*$'\t'}")"
     sep=","
@@ -721,10 +723,10 @@ _xinit_report_json() {
 }
 
 # xinit_cmd_report [--output FILE] [--send] [--format text|json]: the `xinit report` command.
-# With --send, the report is mailed to MAIL. With --store, which xinit uses itself: store the
+# With --send, the report is mailed to MAIL and told to the webhook. With --store, which xinit uses itself: store the
 # archive read from the standard input.
 xinit_cmd_report() {
-  local format=text output="" store=false send=false name names=() mail="" rc=0
+  local format=text output="" store=false send=false name names=() mail="" hook="" rc=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --output)
@@ -752,8 +754,8 @@ xinit_cmd_report() {
   if [ "$send" = true ]; then
     [ "$store" = false ] || xinit_die "report: --send does not go with --store" "$XINIT_EXIT_USAGE"
     xinit_notify_config || xinit_die "${XINIT_NOTIFY[ERROR]}"
-    [ "${#XINIT_NOTIFY_RCPT[@]}" -gt 0 ] ||
-      xinit_die "report: --send needs MAIL, the addresses to send to (for one run: -o MAIL=...)"
+    [ "${#XINIT_NOTIFY_RCPT[@]}" -gt 0 ] || [ -n "${XINIT_NOTIFY[HOOK_URL]}" ] ||
+      xinit_die "report: --send needs MAIL, the addresses to send to (for one run: -o MAIL=...), or a webhook"
   fi
   if [ "$store" = true ]; then
     xinit_state_is_mine || xinit_die "report: the state in ${XINIT_CFG[STATE_DIR]} belongs to another user"
@@ -776,7 +778,7 @@ xinit_cmd_report() {
   XINIT_REPORT[HOLD]="$send"
   xinit_report_build "$output" || xinit_die "report: ${XINIT_REPORT[ERROR]}"
   if [ "$send" = true ]; then
-    # Root mails what it built: it opens nothing in the directory of another user.
+    # Root sends what it built: it opens nothing in the directory of another user.
     xinit_notify_reset
     XINIT_NOTIFY[TITLE]="report"
     XINIT_NOTIFY[STATUS]="$(xinit_results_status)"
@@ -789,15 +791,20 @@ xinit_cmd_report() {
     ! xinit_notify_oom || XINIT_NOTIFY[OOM]=true
     xinit_notify report "Report asked by $(xinit_state_text "$(xinit_invoker)" 64)." || rc="$XINIT_EXIT_UNKNOWN"
     mail="${XINIT_NOTIFY[MAIL]}"
+    hook="${XINIT_NOTIFY[WEBHOOK]}"
     xinit_report_release
   fi
   if [ "$format" = json ]; then
-    _xinit_report_json "$mail"
+    _xinit_report_json "$mail" "$hook"
   else
     printf '%s\n\nreport: %s\n' "$XINIT_REPORT_SUMMARY" "${XINIT_REPORT[FILE]}"
     case "$mail" in
       sent) printf 'mail: sent to %s\n' "${XINIT_NOTIFY_RCPT[*]}" ;;
       failed) xinit_log error "the mail was not sent: ${XINIT_NOTIFY[ERROR]}" ;;
+    esac
+    case "$hook" in
+      sent) printf 'webhook: sent\n' ;;
+      failed) xinit_log error "the webhook was not sent: ${XINIT_NOTIFY[WEBHOOK_ERROR]}" ;;
     esac
   fi
   return "$rc"

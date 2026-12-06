@@ -47,6 +47,9 @@ calls() { cat "$FAKEBIN/$1.calls" 2>/dev/null || true; }
 #       FAKE_REST_CODE / _BODY   the answer to a /rest/ request (default: 200 and the version)
 #       FAKE_SMTP_EXIT / _ERROR  curl fails to send a mail, with this exit code and message
 #     Each mail curl is given is kept: see mails, mail and mail_options.
+#       FAKE_HOOK_EXIT / _ERROR  curl fails to reach the webhook, with this exit code and message
+#       FAKE_HOOK_CODE=<code>    the HTTP status the webhook answers (default: 200)
+#     Each request to a webhook is kept: see hooks, hook and hook_options.
 #       FAKE_DF_FREE / FAKE_DF_IFREE   free blocks and inodes, out of 1000000 (default: 500000)
 #       FAKE_JOURNAL_UNIT=<file>     journalctl -u: the unit's messages (default: none)
 #       FAKE_JOURNAL_SYSTEM=<file>   journalctl: the kernel's and systemd's messages
@@ -129,11 +132,27 @@ use_fixture() {
   # curl: what xinit_http_get expects from the real one. The body goes to stdout unless
   # -o /dev/null is given, errors go to stderr, and the -w line comes last.
   fake curl '
-    # curl -q -sS --max-time <seconds> --config -: a mail, with its options on the standard input.
+    # curl -q -sS --max-time <seconds> --config -: a mail or a request to a webhook, with its
+    # options on the standard input.
     case " $* " in *" --config - "*)
+      cat >"$FAKEBIN/config.new"
+      if ! grep -q "^mail-from = " "$FAKEBIN/config.new"; then
+        n=$(($(cat "$FAKEBIN/hook.count" 2>/dev/null || echo 0) + 1))
+        echo "$n" >"$FAKEBIN/hook.count"
+        mv "$FAKEBIN/config.new" "$FAKEBIN/hook-$n.config"
+        file="$(sed -n "s/^data-binary = \"@\(.*\)\"\$/\1/p" "$FAKEBIN/hook-$n.config")"
+        cp "$file" "$FAKEBIN/hook-$n.json"
+        stat -c %a "$file" >"$FAKEBIN/hook-$n.mode"
+        if [ -n "${FAKE_HOOK_EXIT:-}" ]; then
+          echo "curl: ($FAKE_HOOK_EXIT) ${FAKE_HOOK_ERROR:-Could not resolve host: hooks.example.org}" >&2
+          exit "$FAKE_HOOK_EXIT"
+        fi
+        printf "%s" "${FAKE_HOOK_CODE:-200}"
+        exit 0
+      fi
       n=$(($(cat "$FAKEBIN/mail.count" 2>/dev/null || echo 0) + 1))
       echo "$n" >"$FAKEBIN/mail.count"
-      cat >"$FAKEBIN/mail-$n.config"
+      mv "$FAKEBIN/config.new" "$FAKEBIN/mail-$n.config"
       file="$(sed -n "s/^upload-file = \"\(.*\)\"\$/\1/p" "$FAKEBIN/mail-$n.config")"
       cp "$file" "$FAKEBIN/mail-$n.eml"
       stat -c %a "$file" >"$FAKEBIN/mail-$n.mode"
@@ -284,6 +303,29 @@ mail_options() { cat "$FAKEBIN/mail-$1.config"; }
 mail_attachment() {
   mail "$1" | awk '/^Content-Disposition: attachment/ { on = 1; next } on && /^--/ { on = 0 } on' |
     base64 -d >"$2"
+}
+
+# hooks: how many requests xinit gave curl to send to a webhook.
+hooks() { cat "$FAKEBIN/hook.count" 2>/dev/null || echo 0; }
+
+# hook <n> <python expression on d>: evaluate it on what the nth request sent, parsed as JSON,
+# and print the result. What is not JSON in UTF-8 fails.
+hook() {
+  python3 -c '
+import json, sys
+d = json.loads(open(sys.argv[1], "rb").read().decode("utf-8"))
+r = eval(sys.argv[2])
+print("" if r is None else r)' "$FAKEBIN/hook-$1.json" "$2"
+}
+
+# hook_options <n>: the options curl read for the nth request to a webhook.
+hook_options() { cat "$FAKEBIN/hook-$1.config"; }
+
+# webhook_file [line...]: write the credentials file of the webhook, with these lines.
+webhook_file() {
+  mkdir -p "$XINIT_CONF_DIR/credentials"
+  printf '%s\n' "$@" >"$XINIT_CONF_DIR/credentials/webhook"
+  chmod 600 "$XINIT_CONF_DIR/credentials/webhook"
 }
 
 # conf <<EOF ... : write the configuration, $XINIT_CONF_DIR/xinit.conf.
