@@ -111,7 +111,7 @@ xinit_checks_run() {
   done
 }
 
-# xinit_cmd_check [--format text|json|nagios] [check...]: the `xinit check` command.
+# xinit_cmd_check [--format text|json|nagios|prom] [check...]: the `xinit check` command.
 xinit_cmd_check() {
   local format=text names=() name
   while [ $# -gt 0 ]; do
@@ -133,8 +133,8 @@ xinit_cmd_check() {
     esac
   done
   case "$format" in
-    text | json | nagios) ;;
-    *) xinit_die "check: unknown format $format (text, json, nagios)" "$XINIT_EXIT_USAGE" ;;
+    text | json | nagios | prom) ;;
+    *) xinit_die "check: unknown format $format (text, json, nagios, prom)" "$XINIT_EXIT_USAGE" ;;
   esac
   if [ "${#names[@]}" -eq 0 ]; then
     # CHECKS is a list separated by spaces or commas.

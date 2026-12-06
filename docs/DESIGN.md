@@ -240,8 +240,9 @@ Containers have no systemd: there xinit only checks, and the orchestrator restar
 
 `--format text|json|nagios|prom`.
 - `nagios` replaces `nagios-info`, following the plugin exit-code convention.
-- `prom` writes `xinit_check_status{instance,check}` and the metrics to the node_exporter textfile
-  directory, when `PROM_TEXTFILE_DIR` is set.
+- `prom` prints `xinit_check_status{xinit_instance,check}` and the metrics. `xinit watch` writes
+  them to the node_exporter textfile directory, when `PROM_TEXTFILE_DIR` is set. The reference
+  is [metrics.md](metrics.md).
 
 ## 4. Repository layout (target)
 

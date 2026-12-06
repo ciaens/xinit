@@ -151,6 +151,13 @@
 # one says how many were held back. The line in the system log is always written.
 #NOTIFY_REPEAT=1h
 
+# ---- Metrics ----------------------------------------------------------------------------------
+# After each run, `xinit watch` writes the results of the checks in the text format of Prometheus
+# in this directory, as xinit-<instance>.prom: the one that the textfile collector of
+# node_exporter reads (/var/lib/prometheus/node-exporter with the Debian package). Empty: no file.
+# `xinit check --format prom` prints the same, whatever this is.
+#PROM_TEXTFILE_DIR=
+
 # ---- What `xinit setup` installs ----------------------------------------------------------------
 # Run `xinit setup` again after changing one of these.
 

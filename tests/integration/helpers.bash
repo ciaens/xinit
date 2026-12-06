@@ -406,6 +406,15 @@ for line in sys.stdin:
     print(e.get("XINIT_INSTANCE", "-"), e.get("XINIT_CHECK", "-"), e.get("XINIT_STATUS", "-"))'
 }
 
+# prom_valid: the standard input is in the text format of Prometheus.
+prom_valid() { python3 "$BATS_TEST_DIRNAME/../prom-check.py"; }
+
+# prom <series>: the value of a series of the standard input, written as
+# xinit_x{xinit_instance="default"}.
+prom() {
+  SERIES="$1" awk 'index($0, ENVIRON["SERIES"] " ") == 1 { print substr($0, length(ENVIRON["SERIES"]) + 2) }'
+}
+
 # json <python expression on d>: evaluate it on $output parsed as JSON, and print the result.
 # A null prints as an empty line.
 json() {

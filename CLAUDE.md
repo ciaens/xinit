@@ -20,12 +20,13 @@ hardening.
     state and lock of an instance;
   - `reporting.md` is the reference of `xinit report`;
   - `notifications.md` is the reference of the notifications: the journal entries, the mail and
-    the webhook.
+    the webhook;
+  - `metrics.md` is the reference of the metrics for Prometheus.
 
 What exists: `xinit layout` and `xinit check` (Phase 1), which only read, `xinit maint`,
 `xinit watch` and `xinit setup` (Phase 2), with the commands the installed units run (`act`,
-`notify`, `warmup`), and `xinit report` with the notifications by mail and to a webhook (Phase 3,
-in progress: metrics are still to do).
+`notify`, `warmup`), `xinit report` with the notifications by mail and to a webhook, and the
+metrics for Prometheus (Phase 3, in progress: the changes to `xinit setup` are still to do).
 
 Load the XWiki plugin from https://github.com/xwiki/xwiki-dev-llm (clone it, then
 `claude plugin marketplace add <clone>` and `claude plugin install xwiki@xwiki-dev-llm`). It holds
@@ -152,6 +153,14 @@ These are verified on XWiki 18.9.0 / 17.10 with the Debian packages. The details
 - `curl` follows no redirection unless told to, and exits 0 on an HTTP error unless told to
   fail: xinit reads the status from `write-out`. It expands `[…]` and `{…}` in a URL unless
   `globoff` is set.
+- Prometheus gives the label `instance` to the target it reads from: a label of that name in a
+  textfile becomes `exported_instance`. xinit's label is `xinit_instance`.
+- The Debian package `prometheus-node-exporter` reads `/var/lib/prometheus/node-exporter`, which
+  belongs to root (0755). The collector takes the files that end with `.prom` only.
+- `awk -v name=value` reads a backslash in the value as the start of an escape: pass such a
+  value in the environment (`ENVIRON`).
+- shellcheck takes a variable once set to a number for a number everywhere in the file: a
+  `local maintenance=0` makes `X[REASON]=maintenance-unknown` a warning (SC2100).
 - `iconv -c` exits 1 when it removed something, and still prints the rest.
 - Slack asks to replace `&`, `<` and `>` in the text of a message; Mattermost takes the payload
   of a Slack incoming webhook.

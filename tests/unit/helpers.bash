@@ -68,6 +68,7 @@ calls() { cat "$FAKEBIN/$1.calls" 2>/dev/null || true; }
 #       FAKE_STATE_OWNER=<uid>:<gid>        the state directory belongs to this user
 #       FAKE_FILE_OWNER=<uid>               the manifest of setup belongs to this user
 #       FAKE_GROUP=<name>                   the files of the installation belong to this group
+#       FAKE_DIR_OWNER=<uid>                the directory of the metrics belongs to this user
 use_fixture() {
   local variant="$1" pid _ppid _user comm real_stat
   XINIT_ROOT="$BATS_TEST_TMPDIR/root"
@@ -248,6 +249,7 @@ use_fixture() {
       \"-c %u %a \"*) echo \"\${FAKE_FILE_OWNER:-0} \$($real_stat -c %a \"\${@: -1}\")\" ;;
       \"-c %u \"*) owner=\"\${FAKE_STATE_OWNER:-0:0}\"; echo \"\${owner%%:*}\" ;;
       \"-c %u:%g \"*) echo \"\${FAKE_STATE_OWNER:-0:0}\" ;;
+      \"-L -c %u \"*) echo \"\${FAKE_DIR_OWNER:-0}\" ;;
       \"-L -c %A %G \"*)
         info=\"\$($real_stat \"\$@\")\" || exit 1
         echo \"\${info%% *} \${FAKE_GROUP:-\${info#* }}\" ;;
@@ -326,6 +328,15 @@ webhook_file() {
   mkdir -p "$XINIT_CONF_DIR/credentials"
   printf '%s\n' "$@" >"$XINIT_CONF_DIR/credentials/webhook"
   chmod 600 "$XINIT_CONF_DIR/credentials/webhook"
+}
+
+# prom_valid <file>: the file is in the text format of Prometheus.
+prom_valid() { python3 "$XINIT_REPO/tests/prom-check.py" <"$1"; }
+
+# prom <file> <series>: the value of a series in the file, written as xinit_x{xinit_instance="default"}.
+prom() {
+  # Not awk -v, which reads a backslash in the value as the start of an escape.
+  SERIES="$2" awk 'index($0, ENVIRON["SERIES"] " ") == 1 { print substr($0, length(ENVIRON["SERIES"]) + 2) }' "$1"
 }
 
 # conf <<EOF ... : write the configuration, $XINIT_CONF_DIR/xinit.conf.

@@ -193,11 +193,12 @@ _xinit_results_nagios() {
   done
 }
 
-# xinit_results_print <text|json|nagios> [one more JSON member, as "name":value]
+# xinit_results_print <text|json|nagios|prom> [one more JSON member, as "name":value]
 xinit_results_print() {
   case "$1" in
     text) _xinit_results_text ;;
     json) _xinit_results_json "${2:-}" ;;
     nagios) _xinit_results_nagios ;;
+    prom) xinit_metrics_results ;;
   esac
 }

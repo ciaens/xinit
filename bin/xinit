@@ -64,6 +64,8 @@ fi
 . "$XINIT_LIB_DIR/maint.sh"
 # shellcheck source=../lib/xinit/act.sh
 . "$XINIT_LIB_DIR/act.sh"
+# shellcheck source=../lib/xinit/metrics.sh
+. "$XINIT_LIB_DIR/metrics.sh"
 # shellcheck source=../lib/xinit/notify.sh
 . "$XINIT_LIB_DIR/notify.sh"
 # shellcheck source=../lib/xinit/report.sh

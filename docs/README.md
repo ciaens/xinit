@@ -18,6 +18,8 @@
   what its summary says of the thread dumps, and how secrets are kept out.
 - [notifications.md](notifications.md): reference of the notifications: the events, the fields
   of the entries in the system log, the mail and the webhook.
+- [metrics.md](metrics.md): reference of the metrics for Prometheus: `xinit check --format prom`
+  and the file that `xinit watch` writes.
 - [../CLAUDE.md](../CLAUDE.md): working rules for agents (commands, conventions, pitfalls).
 - [test-env.md](test-env.md): disposable, pre-provisioned XWiki instances for tests.
 - [TESTING.md](TESTING.md): how to run the tests (`tests/run.sh`), the agent procedure, the fault

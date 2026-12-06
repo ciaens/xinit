@@ -16,6 +16,10 @@ xinit check --format nagios       # as a Nagios / Icinga plugin
 ```
 
 ```bash
+xinit check --format prom         # in the text format of Prometheus
+```
+
+```bash
 xinit check http rest             # only these checks
 ```
 
@@ -76,6 +80,8 @@ Formats:
 - `json`: `{"instance", "status", "results": [{"check", "status", "reason", "message", "metrics"}]}`.
 - `nagios`: `XINIT <OK|WARNING|CRITICAL|UNKNOWN> - <what is wrong> | <performance data>`, then one
   line per check.
+- `prom`: the statuses as numbers and the metrics, in the text format of Prometheus:
+  see [metrics.md](metrics.md).
 
 ## Checks
 

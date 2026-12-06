@@ -134,6 +134,7 @@ The output is the one of `xinit check`, plus what the run did. In JSON, the `wat
 | `restart_ok` | `true` or `false` after a restart, else `null` |
 | `report` | the archive of the report, else `null` |
 | `notification` | `{"event": …, "mail": …, "webhook": …}` when this run notified something, else `null`: see [notifications.md](notifications.md) |
+| `metrics` | `written` or `failed` with `PROM_TEXTFILE_DIR`, else `off`: see [metrics.md](metrics.md) |
 
 | Reason | Action | Meaning |
 |---|---|---|
@@ -218,6 +219,7 @@ for `status`, and never a wrong "off".
 | `<STATE_DIR>/<instance>/notify` | when each event was last sent, by mail or to the webhook, and how many were held back since | `xinit watch`, `xinit notify` |
 | `<STATE_DIR>/<instance>/reports/report-*.tar.gz` | the last `REPORT_KEEP` reports | `xinit watch`, `xinit report` |
 | `<RUN_DIR>/<instance>/lock` | the lock of one `xinit watch` run | `xinit watch` |
+| `<PROM_TEXTFILE_DIR>/xinit-<instance>.prom` | the metrics of the last run, when the key is set | `xinit watch` |
 
 `STATE_DIR` is `/var/lib/xinit` and `RUN_DIR` is `/run/xinit`.
 - Directories are created for their owner only (0700), files too (0600).

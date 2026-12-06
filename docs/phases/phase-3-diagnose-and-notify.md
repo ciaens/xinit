@@ -117,9 +117,27 @@ Still to do in this task:
 - `xinit setup` warns when the user of the job cannot read the netrc file of the mail server, or
   the credentials file of the webhook: the job then sends without a login, or to no webhook.
 
-### 3.3 Prometheus textfile
-`--format prom`, plus `PROM_TEXTFILE_DIR`: after each `watch`, it writes `xinit.prom` atomically
-(temp file + `mv`).
+### 3.3 Prometheus textfile (done)
+`xinit check --format prom`, plus `PROM_TEXTFILE_DIR`: after each `watch`, it writes
+`xinit-<instance>.prom` atomically (temp file + `mv`), as [../metrics.md](../metrics.md)
+describes. Decided with the project lead before the code:
+- the file is named after the instance, so that two instances do not write the same one;
+- a status is a number, 0 to 3, as the exit codes;
+- a metric of a check is `xinit_<check>_<metric>`;
+- the file also has what `xinit watch` knows: its last run, the failed runs in a row, the
+  restarts, the maintenance;
+- the user who runs `xinit watch` writes the file, readable by all. Root does not write in a
+  directory another user owns.
+
+Found while coding:
+- The label is `xinit_instance`, not `instance`: Prometheus gives that name to the target it
+  reads from, and renames a label of the same name in what it reads to `exported_instance`.
+- The Debian package of node_exporter reads `/var/lib/prometheus/node-exporter`, which belongs
+  to root (0755): the user of the job cannot write there until `xinit setup` gives it a way.
+- The file is written before the run acts: it says what led to a restart.
+
+Still to do in this task:
+- `xinit setup` gives the user of the job write access to `PROM_TEXTFILE_DIR`.
 
 ### 3.4 Logs (XINIT-7)
 - Debian packages log to the journal or `/var/log/xwiki`, so nothing to rotate.

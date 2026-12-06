@@ -226,7 +226,7 @@ DESIGN.md's statuses and exit codes: 0 ok, 1 warn, 2 crit, 3 unknown.
 | S-SEC-01 | 2 | `setup`, several runs | state and credentials are for their owner only; the database password is in the credentials file and nowhere else xinit wrote, and never in `/proc/*/cmdline` |
 | S-MULTI-01 | 2 | a second instance whose "wiki" is a stub HTTP service | each has its job and its state; the stub failing gets the stub alone restarted; a maintenance and an undo of one leave the other |
 
-### Diagnostics and notifications: `70-report.bats`, `80-notify.bats` (S-NOTIFY-09 in `60-setup.bats`)
+### Diagnostics, notifications and metrics: `70-report.bats`, `80-notify.bats` (S-NOTIFY-09 in `60-setup.bats`), `85-metrics.bats`
 | Id | Phase | Setup | Expected |
 |---|---|---|---|
 | S-REPORT-01 | 3 | healthy | archive 0600, with the layout, the results, the thread dumps, the end of the journal, the activity of the database; a stopped XWiki still gives a report, without thread dumps |
@@ -244,7 +244,7 @@ DESIGN.md's statuses and exit codes: 0 ok, 1 warn, 2 crit, 3 unknown.
 | S-NOTIFY-07 | 3 | a `BASE_URL` whose host name does not resolve | reason `cannot-check` at `RESTART_AFTER` runs; one notification, with what the resolver says; no restart |
 | S-NOTIFY-08 | 3 | `report --send`, a mail server that asks for a login | no mail and no login without TLS; with `MAIL_SMTP_TLS=no`, the login and the mail, the report attached; a wrong password gives exit 3 |
 | S-NOTIFY-09 | 3 | `xinit setup` with `MAIL`, the JVM killed twice, then a page that always answers 503 | the crash unit mails the first crash and holds the second back; the job mails its restart with the report |
-| S-PROM-01 | 3 | `PROM_TEXTFILE_DIR` set | valid exposition format (`promtool check metrics` when available) |
+| S-PROM-01 | 3 | `check --format prom`; `watch` with `PROM_TEXTFILE_DIR`, healthy, then a failed run during a maintenance; then a directory of another user | valid text format (`tests/prom-check.py`, and `promtool check metrics` when available); `check` writes nothing; the file is `xinit-<instance>.prom`, 0644, alone in its directory, with the statuses, the failed runs and the maintenance; root writes nothing in the directory of another user, says so once, and goes on |
 
 ### Containers: `60-container.bats` (Phase 4; uses the official `xwiki` image, not the systemd test image)
 | Id | Phase | Setup | Expected |

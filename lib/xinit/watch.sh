@@ -47,12 +47,12 @@ XINIT_WATCH_STUCK=1200
 # The state of the instance, as stored: FAILURES, FAILED, RESULTS (check:status:reason of the
 # last run), LAST_RUN, LAST_RESTART, RESTARTS (the times of the restarts in the window),
 # ESCALATED, UNKNOWNS (the runs in a row in which a check could not tell), BLIND (when that was
-# notified).
+# notified), METRICS_FAILED (1 when the file of the metrics could not be written).
 declare -gA XINIT_WATCH_STATE=()
 # This run: ACTION (none, restart), REASON, FAILED (the failed checks, with their reasons),
 # FAILED_CHECKS (their names), UNKNOWN and UNKNOWN_CHECKS (the same for the checks that could
 # not tell), COOLDOWN_LEFT, RESTART_OK, REPORT, NOTIFIED (the event notified), MAIL and WEBHOOK
-# (what became of its mail and of its request to the webhook).
+# (what became of its mail and of its request to the webhook), METRICS (off, written, failed).
 declare -gA XINIT_WATCH=()
 
 # xinit_watch_state_file: print the path of the state file.
@@ -64,7 +64,7 @@ _xinit_watch_state_load() {
   local rc=0 key time times=""
   xinit_state_read "$(xinit_watch_state_file)" XINIT_WATCH_STATE || rc=$?
   [ "$rc" -ne 2 ] || return 1
-  for key in FAILURES LAST_RUN LAST_RESTART ESCALATED UNKNOWNS BLIND; do
+  for key in FAILURES LAST_RUN LAST_RESTART ESCALATED UNKNOWNS BLIND METRICS_FAILED; do
     if [[ "${XINIT_WATCH_STATE[$key]-}" =~ ^[0-9]{1,12}$ ]]; then
       XINIT_WATCH_STATE[$key]="$((10#${XINIT_WATCH_STATE[$key]}))"
     else
@@ -89,7 +89,8 @@ _xinit_watch_state_save() {
     "RESTARTS=${XINIT_WATCH_STATE[RESTARTS]}" \
     "ESCALATED=${XINIT_WATCH_STATE[ESCALATED]}" \
     "UNKNOWNS=${XINIT_WATCH_STATE[UNKNOWNS]}" \
-    "BLIND=${XINIT_WATCH_STATE[BLIND]}"
+    "BLIND=${XINIT_WATCH_STATE[BLIND]}" \
+    "METRICS_FAILED=${XINIT_WATCH_STATE[METRICS_FAILED]}"
 }
 
 # _xinit_watch_classify <check...>: look at the results of the checks that count. Sets
@@ -145,7 +146,8 @@ _xinit_watch_json() {
   done
   printf '],"restarts":%s,"max_restarts":%s,"cooldown_remaining_seconds":%s,' \
     "${XINIT_WATCH[RESTARTS]:-0}" "${XINIT_WATCH[MAX_RESTARTS]:-0}" "${XINIT_WATCH[COOLDOWN_LEFT]:-0}"
-  printf '"restart_ok":%s,"report":%s,"notification":%s}' "$ok" "$report" "$notification"
+  printf '"restart_ok":%s,"report":%s,"notification":%s,"metrics":"%s"}' "$ok" "$report" \
+    "$notification" "${XINIT_WATCH[METRICS]:-off}"
 }
 
 # _xinit_watch_print <format>: print the results of the checks, and what this run did.
@@ -328,6 +330,41 @@ _xinit_watch_remind() {
   xinit_notify_remember maintenance "$since" "$now" 0 || true
 }
 
+# _xinit_watch_metrics <now>: with PROM_TEXTFILE_DIR, write the metrics of this run: the results
+# of the checks, and what this command knows. A file that cannot be written stops nothing, and
+# is told once, not at each run.
+_xinit_watch_metrics() {
+  local now="$1" instance maint_on=0 text
+  XINIT_WATCH[METRICS]=off
+  [ -n "${XINIT_METRICS[DIR]-}" ] || return 0
+  instance="$(_xinit_metrics_label "$XINIT_INSTANCE")"
+  ! { xinit_maint_load && xinit_maint_active; } || maint_on=1
+  text="$(
+    xinit_metrics_results
+    xinit_metrics_family xinit_watch_last_run_timestamp_seconds "When xinit watch last ran, in seconds since 1970."
+    printf 'xinit_watch_last_run_timestamp_seconds{xinit_instance="%s"} %s\n' "$instance" "$now"
+    xinit_metrics_family xinit_watch_failures "The runs in a row in which a check that counts failed."
+    printf 'xinit_watch_failures{xinit_instance="%s"} %s\n' "$instance" "${XINIT_WATCH_STATE[FAILURES]:-0}"
+    xinit_metrics_family xinit_watch_restarts "The restarts by xinit within MAX_RESTARTS_WINDOW."
+    printf 'xinit_watch_restarts{xinit_instance="%s"} %s\n' "$instance" "${XINIT_WATCH[RESTARTS]:-0}"
+    xinit_metrics_family xinit_watch_last_restart_timestamp_seconds "When xinit last restarted XWiki, in seconds since 1970; 0 when it never did."
+    printf 'xinit_watch_last_restart_timestamp_seconds{xinit_instance="%s"} %s\n' "$instance" "${XINIT_WATCH_STATE[LAST_RESTART]:-0}"
+    xinit_metrics_family xinit_watch_maintenance "1 while a maintenance is on, else 0."
+    printf 'xinit_watch_maintenance{xinit_instance="%s"} %s\n' "$instance" "$maint_on"
+  )"
+  if xinit_metrics_write "$text"; then
+    XINIT_WATCH[METRICS]=written
+    [ "${XINIT_WATCH_STATE[METRICS_FAILED]:-0}" -eq 0 ] ||
+      xinit_log_journal "metrics written again in ${XINIT_METRICS[DIR]}"
+    XINIT_WATCH_STATE[METRICS_FAILED]=0
+  else
+    XINIT_WATCH[METRICS]=failed
+    [ "${XINIT_WATCH_STATE[METRICS_FAILED]:-0}" -ne 0 ] ||
+      xinit_log_journal "metrics not written: ${XINIT_METRICS[ERROR]}"
+    XINIT_WATCH_STATE[METRICS_FAILED]=1
+  fi
+}
+
 # xinit_cmd_watch [--dry-run] [--format text|json]: the `xinit watch` command. It exits 0 when it
 # did its work, whatever the state of XWiki, and 3 when it could not.
 xinit_cmd_watch() {
@@ -367,6 +404,7 @@ xinit_cmd_watch() {
     xinit_die "MAINT_REMINDER_AFTER is not a duration: ${XINIT_CFG[MAINT_REMINDER_AFTER]-}"
   xinit_report_config || xinit_die "${XINIT_REPORT[ERROR]}"
   xinit_notify_config || xinit_die "${XINIT_NOTIFY[ERROR]}"
+  xinit_metrics_config || xinit_die "${XINIT_METRICS[ERROR]}"
   for name in ${XINIT_CFG[ACT_ON]//,/ }; do
     acting+=("$name")
   done
@@ -419,6 +457,8 @@ xinit_cmd_watch() {
     _xinit_watch_print "$format"
     return 0
   fi
+  # The metrics say what this run saw and decided, before anything is done about it.
+  _xinit_watch_metrics "$now"
   # Remember first, act next: a restart that is not remembered would be done again and again.
   _xinit_watch_state_save ||
     xinit_die "cannot write $(xinit_watch_state_file): run this as root, or as its owner"
