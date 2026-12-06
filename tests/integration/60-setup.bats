@@ -147,8 +147,10 @@ as_job() { in_env setpriv --reuid=xinit --regid=xinit --init-groups "$@"; }
   wait_for 210 has_restarted
   wait_for 60 logged "$start" "restarting $XT_UNIT, on request"
   logged "$start" "for a thread dump, on request"
+  # The log says so before XWiki stops: the old JVM may still answer.
+  restarted() { local now; now="$(jvm_pid)"; [ -n "$now" ] && [ "$now" != "$pid" ]; }
+  wait_for 120 restarted
   wait_healthy 300
-  [ "$(jvm_pid)" != "$pid" ]
   # The report of the job, with the thread dumps root took for it.
   [ "$(count_logged "$start" "for a thread dump, on request")" = 3 ]
   report="$(in_env_sh "ls /var/lib/xinit/default/reports/report-*.tar.gz")"
