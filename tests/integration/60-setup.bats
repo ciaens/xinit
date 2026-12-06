@@ -225,11 +225,12 @@ as_job() { in_env setpriv --reuid=xinit --regid=xinit --init-groups "$@"; }
 }
 
 @test "S-NOTIFY-09 once set up, a crash is mailed by its unit, once, and the job mails its restart" {
-  local pid start host began
+  local pid start host
   host="$(host_name)"
-  began="$(date +%s)"
   smtp_start
-  conf "MAIL=admin@example.org" "MAIL_SMTP_URL=$XT_MAIL_URL"
+  # The kernel killed XWiki for memory in the test before, where systemd can tell (cgroup v2):
+  # that would put [OOM] in the subjects. The oom check looks no further back than this test.
+  conf "MAIL=admin@example.org" "MAIL_SMTP_URL=$XT_MAIL_URL" OOM_WINDOW=10
   xinit setup --format json
   [ "$status" -eq 0 ]
   wait_for 180 has_run
@@ -243,6 +244,7 @@ as_job() { in_env setpriv --reuid=xinit --regid=xinit --init-groups "$@"; }
   # The mail comes with the report of the crash, which takes the time of the checks.
   one_mail() { [ "$(mails)" -ge 1 ]; }
   wait_for 120 one_mail
+  mail_header 1 Subject >&2
   [ "$(mail_header 1 Subject)" = "[xinit] default on $host: XWiki crashed" ]
   [ "$(mail_envelope 1)" = "from xinit@$host to admin@example.org " ]
   mail 1 | grep -q "^$XT_UNIT stopped unexpectedly"
@@ -272,10 +274,8 @@ as_job() { in_env setpriv --reuid=xinit --regid=xinit --init-groups "$@"; }
 
   # The job, confined too, mails the restart it asks for, with its report.
   pid="$(jvm_pid)"
-  # The kernel may have killed XWiki for memory in an earlier test: that would put [OOM] in the
-  # subject. The oom check looks no further back than the start of this one.
   in_env_sh "printf '%s\n' 'HTTP_PATH=$(fault_url 'action=status&code=503')' RESTART_AFTER=1 \
-    OOM_WINDOW=$(($(date +%s) - began + 1)) >> /etc/xinit/xinit.conf"
+    >> /etc/xinit/xinit.conf"
   in_env systemctl start xinit-watch@default.timer
   wait_for 210 has_restarted
   two_mails() { [ "$(mails)" -ge 2 ]; }
