@@ -31,9 +31,10 @@ cannot write there. So `xinit setup`, when `PROM_TEXTFILE_DIR` is set:
   (`CacheDirectory=`), and has it write `xinit-<instance>.prom` there;
 - starts one run of the job, so that the file exists;
 - makes the link `<PROM_TEXTFILE_DIR>/xinit-<instance>.prom` to that file. The collector
-  follows it. `xinit setup --undo` removes it.
+  follows it. `xinit setup --undo` removes it, and leaves the last file in `/var/cache/xinit`.
 
-Root makes that link only in a directory that root alone can write in. For another one, setup
+Root makes that link only in a directory that root alone can write in, named without `..`. For
+another one, setup
 makes none and prints the command to do it: `ln -s /var/cache/xinit/xinit-<instance>.prom
 <PROM_TEXTFILE_DIR>/`. The link takes the place of a file that `xinit watch` wrote there
 under that name, when root ran it before the setup.

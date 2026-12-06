@@ -708,6 +708,27 @@ MAIL_ATTACH_MAX=0"
   [ "$(reports)" = 3 ]
 }
 
+@test "notify: the report of a crash and its mail are remembered at the same time" {
+  # Else, in a crash loop, the mail that is sent an hour later is not the one with the report.
+  conf <<<"MAIL=admin@example.org"
+  run "$XINIT" notify crash
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 's/^SENT_CRASH=\([0-9]*\) .*/\1/p' "$STATE_DIR/notify")" = "$NOW" ]
+  [ "$(sed -n 's/^SENT_CRASH_REPORT=\([0-9]*\) .*/\1/p' "$STATE_DIR/notify")" = "$NOW" ]
+  libraries
+  # shellcheck disable=SC2034  # read by the libraries
+  XINIT_INSTANCE=default
+  # shellcheck disable=SC2034  # read by the libraries
+  XINIT_CFG[MAIL]="admin@example.org" XINIT_CFG[STATE_DIR]="$XINIT_STATE_DIR"
+  xinit_notify_config
+  xinit_notify_reset
+  XINIT_NOTIFY[NOW]=$((NOW + 4000))
+  XINIT_TEST_NOW=$((NOW + 4060)) xinit_notify_deliver crash "again"
+  eval "$BATS_EXIT_TRAP"
+  [ "${XINIT_NOTIFY[MAIL]}" = sent ]
+  [ "$(sed -n 's/^SENT_CRASH=\([0-9]*\) .*/\1/p' "$STATE_DIR/notify")" = "$((NOW + 4000))" ]
+}
+
 @test "notify: a crash whose report cannot be built is notified all the same" {
   conf <<<"MAIL=admin@example.org
 REPORT_KEEP=0"

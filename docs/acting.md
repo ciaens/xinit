@@ -47,12 +47,14 @@ What it writes:
 - It warns when the user `xinit` cannot read a credentials file of the notifications, the one
   of the mail server or the one of the webhook, and gives the command that fixes it. Without
   the first the job sends its mails without a login, without the second it calls no webhook. It
-  also warns when everyone can read one. These files are the administrator's: setup changes
+  also warns when everyone can read one, and when one is where the unit of the job sees nothing:
+  `/tmp`, `/var/tmp` or a home directory. These files are the administrator's: setup changes
   nothing of them.
 - `--undo` removes what the manifest lists, and only under the directories setup writes in. It
   keeps the user `xinit` and the state. The manifest is trusted only when root alone can write it.
   A link is removed only when it is the one setup makes, by its name and by where it leads, in
-  a directory that root alone can write in.
+  a directory that root alone can write in. The last metrics stay in `/var/cache/xinit`, which
+  belongs to the user `xinit`.
 - `JVM_OPTS_APPEND` is passed in `JDK_JAVA_OPTIONS`, which the `java` launcher reads itself: it
   works the same for Tomcat, xjetty and a WAR. It applies at the next start of XWiki. An option on
   the command line of the JVM wins over the same one there: setup warns about an `-Xmx` in both.
@@ -94,7 +96,10 @@ uses `systemctl start xinit-watch@<instance>.service`, or `xinit watch --dry-run
   one: see [notifications.md](notifications.md). Crashes that follow each other within
   `NOTIFY_REPEAT` give one mail and one request.
 - The unit also runs the checks and builds a report of the crash, which the mail holds and the
-  webhook names: see [reporting.md](reporting.md). It has five minutes for all this.
+  webhook names: see [reporting.md](reporting.md). It has five minutes for all this, or more
+  when `HTTP_TIMEOUT` and `DB_TIMEOUT` let the checks wait longer. A crash that comes while the
+  unit still works on the one before is not told on its own: systemd's own entries in the log
+  have each of them.
 - After each start, whoever started it, `ExecStartPost=` starts the warm-up: `xinit warmup`
   requests each URL of `WARMUP_URLS` until it answers 200, for `WARMUP_TIMEOUT` at most. Without
   `WARMUP_URLS` it requests the page of the http check. It does not delay the start of XWiki.

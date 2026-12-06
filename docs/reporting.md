@@ -23,7 +23,8 @@ xinit report --format json
 ```
 
 - Without `--output`, the archive goes to `<STATE_DIR>/<instance>/reports/report-<time>.tar.gz`,
-  and the last `REPORT_KEEP` are kept. The time is in UTC.
+  and the last `REPORT_KEEP` are kept. The time is in UTC. A second report in the same second
+  has the number of its process after the time.
 - With `--output`, it goes there instead, and nothing is stored. An existing file is never
   replaced.
 - The archive is for its owner only (0600): a thread dump or a log line may hold what a user

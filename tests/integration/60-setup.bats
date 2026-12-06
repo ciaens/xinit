@@ -291,7 +291,7 @@ as_job() { in_env setpriv --reuid=xinit --regid=xinit --init-groups "$@"; }
 
 @test "S-PROM-02 once set up, the job writes its metrics as its own user, and a link gives them to the collector" {
   local first
-  in_env mkdir -p -m 755 "$PROM_DIR"
+  in_env_sh "umask 022; mkdir -p $PROM_DIR"
   conf "PROM_TEXTFILE_DIR=$PROM_DIR"
   xinit setup --format json
   [ "$status" -eq 0 ]

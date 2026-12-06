@@ -84,8 +84,12 @@ _xinit_report_section() { XINIT_REPORT_SECTIONS+=("$1"$'\t'"$2"); }
 
 # _xinit_report_cleanup: remove the temporary directory, if there is one.
 _xinit_report_cleanup() {
-  local work="${XINIT_REPORT[WORK]-}"
+  local work="${XINIT_REPORT[WORK]-}" tmp="${XINIT_REPORT[STORING]-}"
   XINIT_REPORT[WORK]=""
+  XINIT_REPORT[STORING]=""
+  case "$tmp" in
+    */reports/.report.*) rm -f -- "$tmp" ;;
+  esac
   case "$work" in
     */xinit-report.*) [ ! -d "$work" ] || rm -rf -- "$work" ;;
   esac
@@ -594,15 +598,22 @@ _xinit_report_store() {
     XINIT_REPORT[ERROR]="cannot write in $dir"
     return 1
   fi
+  # Removed when xinit ends before it has its name.
+  XINIT_REPORT[STORING]="$tmp"
+  xinit_on_exit _xinit_report_cleanup
   file="$dir/report-$(_xinit_report_time "$(xinit_now)" '%Y%m%dT%H%M%SZ').tar.gz"
+  # The periodic job and the unit that notifies a crash can each store one in the same second.
+  [ ! -e "$file" ] || file="${file%.tar.gz}-$$.tar.gz"
   # The standard input is read as it is: opening it again by a name, /dev/stdin, needs a right
   # on the file behind it, which the owner of the state does not have on a file of root.
   if ! { if [ "$archive" = - ]; then cat; else cat -- "$archive"; fi; } >"$tmp" ||
     ! mv -f -- "$tmp" "$file"; then
     rm -f -- "$tmp"
+    XINIT_REPORT[STORING]=""
     XINIT_REPORT[ERROR]="cannot write $file"
     return 1
   fi
+  XINIT_REPORT[STORING]=""
   XINIT_REPORT[FILE]="$file"
   # Keep the last ones: their names sort by time.
   for old in "$dir"/report-*.tar.gz; do

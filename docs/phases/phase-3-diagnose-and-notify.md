@@ -83,7 +83,9 @@ code:
 - **The crash unit writes in the state directory**, to hold back the mails of a crash loop.
 - **The crash unit builds a report**: the checks, the log, the system and the database, without
   thread dumps, since the JVM that crashed is gone. One per `NOTIFY_REPEAT`, also when nothing
-  is sent. An `hs_err_pid*.log` file is not copied: the log names it. The unit has five minutes.
+  is sent. An `hs_err_pid*.log` file is not copied: the log names it. The unit has five
+  minutes, or more when the timeouts of the checks are long: a oneshot unit has no time limit
+  of its own, and one that is too short would cut the notification, which comes last.
 - **The maintenance reminder waits for `MAINT_REMINDER_AFTER`** (two hours), then comes every
   `MAINT_REMINDER`.
 

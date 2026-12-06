@@ -67,6 +67,7 @@ XINIT_NOTIFY_SUMMARY_MAX=50000
 #   REPORT     where the report is stored
 #   SIGNATURE  what makes two notifications of an event the same (default: CHECKS)
 #   UNLIMITED  true: sent whatever was sent before
+#   NOW        the time it is remembered at (default: when it is sent)
 # What a notification sets: MAIL and WEBHOOK (off, sent, held, failed), with ERROR and
 # WEBHOOK_ERROR when they failed.
 declare -gA XINIT_NOTIFY=()
@@ -210,7 +211,7 @@ _xinit_notify_config_webhook() {
 # xinit_notify_reset: forget what was set for the last notification.
 xinit_notify_reset() {
   local key
-  for key in TITLE CHECKS STATUS OOM BODY ATTACH ATTACH_NAME REPORT SIGNATURE UNLIMITED; do
+  for key in TITLE CHECKS STATUS OOM BODY ATTACH ATTACH_NAME REPORT SIGNATURE UNLIMITED NOW; do
     unset "XINIT_NOTIFY[$key]"
   done
   XINIT_NOTIFY[MAIL]=off
@@ -598,7 +599,8 @@ xinit_notify_deliver() {
   [ "${#XINIT_NOTIFY_RCPT[@]}" -eq 0 ] || mail=true
   [ -z "${XINIT_NOTIFY[HOOK_URL]-}" ] || hook=true
   [ "$mail" = true ] || [ "$hook" = true ] || return 0
-  now="$(xinit_now)" || return 1
+  now="${XINIT_NOTIFY[NOW]-}"
+  [ -n "$now" ] || now="$(xinit_now)" || return 1
   signature="${XINIT_NOTIFY[SIGNATURE]-${XINIT_NOTIFY[CHECKS]-}}"
   [ "${XINIT_NOTIFY[UNLIMITED]-}" != true ] || limited=false
   if [ "$limited" = true ] && xinit_notify_recent "$event" "$signature" "${XINIT_NOTIFY[REPEAT]}" "$now"; then
@@ -703,6 +705,9 @@ xinit_cmd_notify() {
   XINIT_NOTIFY[STATUS]=crit
   # The kernel killed it for memory: systemd names that result.
   [[ "$detail" != *oom-kill* ]] || XINIT_NOTIFY[OOM]=true
+  # The report and the notification count from the same time: in a crash loop, the mail that
+  # is sent is the one that has the report.
+  XINIT_NOTIFY[NOW]="$now"
   # The line in the system log first: the report takes the time of the checks.
   xinit_notify_journal crash "$message"
   _xinit_notify_crash_report "$message" "$now"

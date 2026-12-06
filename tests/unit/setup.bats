@@ -102,12 +102,17 @@ hook_file() {
   run ! grep -q "CacheDirectory" "$file"
 }
 
-@test "setup: the unit that notifies a crash has five minutes for its report" {
+@test "setup: the unit that notifies a crash has five minutes for its report, or the time the checks may take" {
   set_up
   file="$SYSTEMD/xinit-notify@default.service"
   grep -qxF "ExecStart=$XINIT -i default notify crash" "$file"
-  grep -qxF "TimeoutStartSec=5min" "$file"
+  grep -qxF "TimeoutStartSec=300" "$file"
   grep -qxF "StateDirectory=xinit xinit/default" "$file"
+  # Slow checks do not get the notification cut short.
+  conf <<<"HTTP_TIMEOUT=120
+DB_TIMEOUT=60"
+  set_up
+  grep -qxF "TimeoutStartSec=600" "$file"
 }
 
 @test "S-PROM-02 setup: the job writes its metrics in a directory of its own, and a link gives them to the collector" {
@@ -190,6 +195,17 @@ hook_file() {
   [[ "$(json 'd["warnings"]')" == *"ln -s /var/cache/xinit/xinit-default.prom $LINK"* ]]
 }
 
+@test "setup: no link is made by a path with .., which --undo would not take from the manifest" {
+  metrics_dir
+  mkdir "$PROM/sub"
+  conf <<<"PROM_TEXTFILE_DIR=$PROM/sub/.."
+  set_up
+  [ "$status" -eq 0 ]
+  [ "$(json 'd["links"]')" = "[]" ]
+  [ ! -L "$LINK" ]
+  [[ "$(json 'd["warnings"]')" == *"no link is made there"* ]]
+}
+
 @test "setup: a PROM_TEXTFILE_DIR that is not a path stops it" {
   conf <<<"PROM_TEXTFILE_DIR=textfile"
   set_up
@@ -216,16 +232,41 @@ hook_file() {
 }
 
 @test "setup: a credentials file of the notifications that everyone can read is a warning" {
-  hook_file 644
+  local hook="$XINIT_ROOT/srv/secrets/hook"
+  mkdir -p "$XINIT_ROOT/srv/secrets"
+  chmod 755 "$XINIT_ROOT/srv" "$XINIT_ROOT/srv/secrets"
+  echo "https://hooks.example.org/xinit/T0p-S3cret" >"$hook"
+  chmod 644 "$hook"
+  conf <<<"WEBHOOK_CREDENTIALS=$hook"
   FAKE_CRED_OWNER=xinit set_up
   [ "$status" -eq 0 ]
-  [[ "$(json 'd["warnings"]')" == *"everyone can read $HOOK"*"chmod o= $HOOK"* ]]
+  [[ "$(json 'd["warnings"]')" == *"everyone can read $hook"*"chmod o= $hook"* ]]
   [[ "$(json 'd["warnings"]')" != *"cannot read"* ]]
+  # Not in a directory that the others cannot enter: the one setup keeps its own credentials in.
+  hook_file 644
+  conf <<<""
+  FAKE_CRED_OWNER=xinit set_up
+  [[ "$(json 'd["warnings"]')" != *"$HOOK"* ]]
+}
+
+@test "setup: a credentials file where the unit of the job sees nothing is a warning" {
+  # Its own /tmp and /var/tmp. A home directory too, unless xinit is installed in one, as here.
+  local hook="$XINIT_ROOT/tmp/admin/hook" netrc="$XINIT_ROOT/var/tmp/smtp.netrc"
+  mkdir -p "$XINIT_ROOT/tmp/admin" "$XINIT_ROOT/var/tmp"
+  echo "https://hooks.example.org/xinit/T0p-S3cret" >"$hook"
+  echo "machine mail.example.org login xinit password Sm7pSecret99" >"$netrc"
+  conf <<<"WEBHOOK_CREDENTIALS=$hook
+MAIL_SMTP_NETRC=$netrc"
+  FAKE_CRED_OWNER=xinit set_up
+  [ "$status" -eq 0 ]
+  [[ "$(json 'd["warnings"]')" == *"the periodic job does not see $hook: its unit has no access to /tmp"* ]]
+  [[ "$(json 'd["warnings"]')" == *"the periodic job does not see $netrc: its unit has no access to /var/tmp"* ]]
 }
 
 @test "setup: the files that MAIL_SMTP_NETRC and WEBHOOK_CREDENTIALS name are looked at too" {
-  local netrc="$BATS_TEST_TMPDIR/secrets/smtp" hook="$BATS_TEST_TMPDIR/secrets/hook"
-  mkdir -m 755 "$BATS_TEST_TMPDIR/secrets"
+  local netrc="$XINIT_ROOT/srv/secrets/smtp" hook="$XINIT_ROOT/srv/secrets/hook"
+  mkdir -p "$XINIT_ROOT/srv/secrets"
+  chmod 755 "$XINIT_ROOT/srv" "$XINIT_ROOT/srv/secrets"
   echo "machine mail.example.org login xinit password Sm7pSecret99" >"$netrc"
   echo "https://hooks.example.org/xinit/T0p-S3cret" >"$hook"
   chmod 600 "$netrc" "$hook"
@@ -235,12 +276,12 @@ WEBHOOK_CREDENTIALS=$hook"
   [ "$status" -eq 0 ]
   [[ "$(json 'd["warnings"]')" == *"the user xinit cannot read $netrc"* ]]
   [[ "$(json 'd["warnings"]')" == *"the user xinit cannot read $hook"* ]]
-  # A directory the job cannot enter hides a file it could read.
-  chmod 700 "$BATS_TEST_TMPDIR/secrets"
+  # A directory the job cannot enter, however high, hides a file it could read.
+  chmod 700 "$XINIT_ROOT/srv"
   chmod 644 "$netrc"
   rm -f "$hook"
   set_up
-  [[ "$(json 'd["warnings"]')" == *"the user xinit cannot read $netrc"* ]]
+  [[ "$(json 'd["warnings"]')" == *"the user xinit cannot read $netrc"*"it cannot enter $XINIT_ROOT/srv."* ]]
   # A file that is not there is not setup's to tell: xinit watch says it.
   [[ "$(json 'd["warnings"]')" != *"$hook"* ]]
 }

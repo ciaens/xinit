@@ -244,8 +244,9 @@ _xinit_setup_metrics_link() {
   [ -n "$dir" ] && [ "$dir" != "$XINIT_SETUP_CACHE_DIR" ] || return 0
   target="$(_xinit_setup_metrics_target)"
   link="$dir/xinit-$XINIT_INSTANCE.prom"
-  if ! _xinit_setup_root_dir "$dir"; then
-    XINIT_SETUP_WARNINGS+=("PROM_TEXTFILE_DIR is not a directory that root alone can write in: no link is made there. The periodic job writes its metrics in $target: give them to the collector with: ln -s $target $link")
+  # A path with .. is not one that --undo would take from the manifest.
+  if [[ "$dir" == *..* ]] || ! _xinit_setup_root_dir "$dir"; then
+    XINIT_SETUP_WARNINGS+=("PROM_TEXTFILE_DIR is not a directory that root alone can write in, named without '..': no link is made there. The periodic job writes its metrics in $target: give them to the collector with: ln -s $target $(printf '%q' "$link")")
     return 0
   fi
   if [ -L "$link" ]; then
@@ -282,7 +283,7 @@ _xinit_setup_old_link() {
   esac
   if ! _xinit_setup_root_dir "${path%/*}"; then
     [ ! -d "${path%/*}" ] ||
-      XINIT_SETUP_WARNINGS+=("${path%/*} is no longer a directory that root alone can write in: the link to the metrics is left there. Remove it with: rm $path")
+      XINIT_SETUP_WARNINGS+=("${path%/*} is no longer a directory that root alone can write in: the link to the metrics is left there. Remove it with: rm $(printf '%q' "$path")")
     return 0
   fi
   [ -L "$path" ] && [ "$(readlink -- "$path" 2>/dev/null)" = "$target" ] || return 0
@@ -312,25 +313,66 @@ _xinit_setup_user_may() {
   fi
 }
 
+# _xinit_setup_hidden <path>: print the directory that hides this path from the periodic job,
+# whatever its owner and its mode: its unit has its own /tmp, and no home directory.
+_xinit_setup_hidden() {
+  local path="$1" root="${XINIT_ROOT:-}"
+  [ -z "$root" ] || path="${path#"$root"}"
+  case "$path" in
+    /tmp/* | /var/tmp/*) printf '%s\n' "${path%/"${path#/*tmp/}"}" ;;
+    /home/* | /root/* | /run/user/*)
+      # Unless xinit itself is installed there: see _xinit_setup_sandbox.
+      case "$XINIT_SELF" in
+        /home/* | /root/* | /run/user/*) return 1 ;;
+      esac
+      path="${path#/}"
+      case "$path" in run/*) printf '/run/user\n' ;; *) printf '/%s\n' "${path%%/*}" ;; esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 # _xinit_setup_secret_file <path>: warn when the periodic job cannot read a credentials file of
 # the notifications, or when everyone can. The file is the administrator's: setup changes
 # nothing of it.
 _xinit_setup_secret_file() {
-  local file="$1" dir user="$XINIT_SERVICE_USER" n prepared=false
+  local file="$1" dir stop="" hidden user="$XINIT_SERVICE_USER" n prepared closed=false
+  local conf="${XINIT_CONF_DIR:-/etc/xinit}" quoted
   [[ "$file" == /* ]] && [ -f "$file" ] || return 0
+  quoted="$(printf '%q' "$file")"
+  # The directories above it, up to the one of the configuration, which the job reads anyway.
+  case "$file" in
+    "$conf"/*) stop="$conf" ;;
+    *)
+      if hidden="$(_xinit_setup_hidden "$file")"; then
+        XINIT_SETUP_WARNINGS+=("the periodic job does not see $file: its unit has no access to $hidden. Put the file elsewhere, as in $conf/credentials")
+        return 0
+      fi
+      [ -z "${XINIT_ROOT:-}" ] || [[ "$file" != "$XINIT_ROOT"/* ]] || stop="$XINIT_ROOT"
+      ;;
+  esac
   dir="${file%/*}"
-  # Setup itself opens to the job the directory it writes a credentials file in.
-  for n in "${!XINIT_SETUP_PATH[@]}"; do
-    [ -z "${XINIT_SETUP_OWNER[$n]}" ] || [ "${XINIT_SETUP_PATH[$n]%/*}" != "$dir" ] || prepared=true
+  while [ -n "$dir" ] && [ "$dir" != "$stop" ]; do
+    # Setup itself opens to the job, and to nobody else, the directory it writes a credentials
+    # file in.
+    prepared=false
+    for n in "${!XINIT_SETUP_PATH[@]}"; do
+      [ -z "${XINIT_SETUP_OWNER[$n]}" ] || [ "${XINIT_SETUP_PATH[$n]%/*}" != "$dir" ] || prepared=true
+    done
+    if [ "$prepared" = true ]; then
+      closed=true
+    elif ! _xinit_setup_user_may x "$dir"; then
+      XINIT_SETUP_WARNINGS+=("the user $user cannot read $file, which the periodic job needs: it cannot enter $dir. Let its group in: chgrp $user $(printf '%q' "$dir") && chmod g+x $(printf '%q' "$dir")")
+      return 0
+    elif [ "$XINIT_SETUP_FOR_ALL" = false ]; then
+      closed=true
+    fi
+    dir="${dir%/*}"
   done
-  if [ "$prepared" = false ] && ! _xinit_setup_user_may x "${dir:-/}"; then
-    XINIT_SETUP_WARNINGS+=("the user $user cannot read $file, which the periodic job needs: it cannot enter $dir. Let its group in: chgrp $user $dir && chmod g+x $dir")
-    return 0
-  fi
   if ! _xinit_setup_user_may r "$file"; then
-    XINIT_SETUP_WARNINGS+=("the user $user cannot read $file, which the periodic job needs. Give it to that user: chown $user $file")
-  elif [ "$XINIT_SETUP_FOR_ALL" = true ]; then
-    XINIT_SETUP_WARNINGS+=("everyone can read $file, which holds a secret. Close it: chmod o= $file")
+    XINIT_SETUP_WARNINGS+=("the user $user cannot read $file, which the periodic job needs. Give it to that user: chown $user $quoted")
+  elif [ "$XINIT_SETUP_FOR_ALL" = true ] && [ "$closed" = false ]; then
+    XINIT_SETUP_WARNINGS+=("everyone can read $file, which holds a secret. Close it: chmod o= $quoted")
   fi
 }
 
@@ -347,6 +389,7 @@ _xinit_setup_plan() {
   local root="${XINIT_ROOT:-}" i="$XINIT_INSTANCE" unit="${XINIT_LAYOUT[UNIT]}"
   local systemd="$root/etc/systemd/system" self="$XINIT_SELF" user="$XINIT_SERVICE_USER"
   local state run state_name run_name groups sandbox jvm warmup_timeout metrics="" cache=""
+  local http_timeout db_timeout notify_timeout
   local header="# Written by 'xinit setup' for the instance $i. Removed by 'xinit setup --undo'."
   state="$(_xinit_instance_dir STATE_DIR)"
   run="$(_xinit_instance_dir RUN_DIR)"
@@ -368,6 +411,15 @@ _xinit_setup_plan() {
   jvm="$XINIT_SETUP_JVM"
   warmup_timeout="$(xinit_duration_seconds "${XINIT_CFG[WARMUP_TIMEOUT]-}")" ||
     xinit_die "WARMUP_TIMEOUT is not a duration: ${XINIT_CFG[WARMUP_TIMEOUT]-}"
+  # The unit that notifies a crash runs the checks, builds a report, then sends: the longest
+  # waits of the checks and of the report, and three minutes for the rest. Five minutes at least.
+  http_timeout="$(xinit_config_number HTTP_TIMEOUT decimal)" || http_timeout=30
+  db_timeout="$(xinit_config_number DB_TIMEOUT)" || db_timeout=10
+  http_timeout="${http_timeout%%.*}"
+  [ "$http_timeout" -le 3600 ] || http_timeout=3600
+  [ "$db_timeout" -le 3600 ] || db_timeout=3600
+  notify_timeout=$((2 * http_timeout + 3 * db_timeout + 180))
+  [ "$notify_timeout" -ge 300 ] || notify_timeout=300
   xinit_metrics_config || xinit_die "${XINIT_METRICS[ERROR]}"
   if [ -n "${XINIT_METRICS[DIR]}" ]; then
     metrics=" -o PROM_TEXTFILE_DIR=$XINIT_SETUP_CACHE_DIR"
@@ -463,8 +515,9 @@ User=$user
 Group=$user
 SupplementaryGroups=$groups
 ExecStart=$self -i $i notify crash
-# The checks and the report of the crash take time, and a server that does not answer more.
-TimeoutStartSec=5min
+# The checks and the report of the crash take time, and a server that does not answer more:
+# longer than their longest waits, so that the notification is not cut short.
+TimeoutStartSec=$notify_timeout
 # It remembers what it notified, not to say it again and again, and stores its report.
 StateDirectory=$state_name $state_name/$i
 StateDirectoryMode=0700

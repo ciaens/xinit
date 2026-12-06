@@ -23,7 +23,8 @@ credentials file for a webhook, it is also a request to that URL.
   report has no thread dump, since the JVM that crashed is gone. There is one report per
   `NOTIFY_REPEAT`, also when no mail and no webhook is set: an XWiki that crashes again and
   again does not fill the disk. A report that cannot be built stops nothing: the system log
-  says why, and the crash is notified without it.
+  says why, and the crash is notified without it. The report and the mail count
+  `NOTIFY_REPEAT` from the same time, so that the mail that is sent is the one with the report.
 - `maintenance`: the first reminder comes when the maintenance has lasted `MAINT_REMINDER_AFTER`
   (two hours), the next ones every `MAINT_REMINDER` (one hour). `MAINT_REMINDER=0` turns them
   off. A maintenance of the default two hours ends before the first reminder: only a longer one,
