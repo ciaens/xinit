@@ -67,7 +67,7 @@ Built as [../reporting.md](../reporting.md) describes. What differs from the fir
   for the `[OOM]` prefix of a subject).
 - The DNS trace (XINIT-5) is `dns.txt`, and it is in the summary too.
 
-### 3.2 Notifications (`lib/xinit/notify.sh`)
+### 3.2 Notifications (`lib/xinit/notify.sh`) (done)
 
 The journal entry, the mail and the webhook are done, as
 [../notifications.md](../notifications.md) describes. Decided with the project lead before the
@@ -145,10 +145,10 @@ Found while coding:
   node_exporter follows the link, and reports one that leads to nothing as an error: setup
   starts one run of the job before it makes the link.
 
-### 3.4 Logs (XINIT-7)
+### 3.4 Logs (XINIT-7) (not done)
 - Debian packages log to the journal or `/var/log/xwiki`, so nothing to rotate.
-- For WAR installs writing `catalina.out`, `xinit setup` can install a logrotate snippet with
-  `copytruncate`. This is optional, and `config` checks for it.
+- For WAR installs writing `catalina.out`, `xinit setup` could install a logrotate snippet with
+  `copytruncate`. Left out of this phase, as decided above.
 
 ## Acceptance
 - A hung-XWiki scenario gives a mail captured by a mail server stub in the test container, with

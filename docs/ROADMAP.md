@@ -8,7 +8,7 @@ and tested, and each phase has its own document with tasks and acceptance criter
 | [0](phases/phase-0-foundations.md) (done) | Foundations | test environment, CI (shellcheck + bats), new tree skeleton, test procedure | XINIT-18, 19 |
 | [1](phases/phase-1-detect-and-check.md) (done) | Detection + read-only checks | `xinit layout`, `xinit check` on Debian Tomcat 10/11, xjetty and declared WAR; text/JSON/Nagios output | XINIT-10, 11, 16, 17, 20, 24 |
 | [2](phases/phase-2-act.md) (done) | Acting safely | `xinit watch` + restart policy, maintenance, `xinit setup`: systemd timer and drop-in, crash notification, warm-up, non-root via a systemd path unit | XINIT-2, 14, 15, 21, 22 |
-| [3](phases/phase-3-diagnose-and-notify.md) | Diagnostics + notifications | `xinit report` bundle (jcmd, journal, DB activity, OOM), mail + webhook, Prometheus textfile | XINIT-4, 5, 7, 23, 27, 31 |
+| [3](phases/phase-3-diagnose-and-notify.md) (done) | Diagnostics + notifications | `xinit report` bundle (thread dumps, journal, DB activity, OOM), mail + webhook, Prometheus textfile | XINIT-4, 5, 23, 27, 31 |
 | [4](phases/phase-4-containers.md) | Containers | in-container health check, sidecar image, compose/k8s examples, tested against the official `xwiki` image | XINIT-26 |
 | [5](phases/phase-5-security.md) | Service hardening | tested systemd hardening levels for the XWiki unit (`xinit setup --harden`), exposure score, functional + attack test suites, direct `java` start | XINIT-30, XWIKI-25659 |
 | [6](phases/phase-6-packaging-and-migration.md) | Packaging + migration | `make install`, `.deb`, 1.3 config migration, docs on xwiki.org, release 2.0.0 | XINIT-6, 13, 32 |
@@ -44,7 +44,7 @@ Existing open issues and where they land:
 | XINIT-4 reports to several emails | 3 | `MAIL` list + `xinit report --send` |
 | XINIT-5 DNS support | 3 | DNS failure = `unknown`, not `crit` (no restart); DNS trace in report; notified once when it lasts |
 | XINIT-6 ulimit on RedHat | 6 | becomes `LimitNOFILE=` in the drop-in, checked by `config` |
-| XINIT-7 rotate catalina.out | 3 | obsolete with journald; logrotate snippet for WAR installs logging to a file |
+| XINIT-7 rotate catalina.out | not planned yet | obsolete with journald; a logrotate snippet for WAR installs logging to a file was left out of Phase 3 |
 | XINIT-10 PostgreSQL | 1 (check), 3 (report) | |
 | XINIT-11 without MySQL | 1 | DB checks are optional per type |
 | XINIT-13 .deb package | 6 | |
