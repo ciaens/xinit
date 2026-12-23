@@ -1,5 +1,6 @@
 # Integration tests in the systemd test containers, one job per image variant. The images are
 # pulled from GHCR when published (test-images.yml), and built otherwise (about 10 minutes each).
+# One more job runs the container tests, with the official image of XWiki from Docker Hub.
 # See docs/TESTING.md.
 name: Integration
 on:
@@ -58,4 +59,19 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: integration-results-${{ matrix.variant }}
+          path: results
+  container:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'integration')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install bats
+        run: sudo apt-get update -q && sudo apt-get install -y -q bats
+      - name: Container tests
+        run: tests/run.sh --suite container --out results
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: container-results
           path: results

@@ -20,6 +20,10 @@ xinit check --format prom         # in the text format of Prometheus
 ```
 
 ```bash
+xinit check --health              # exit 0 or 1, as the health check of a container
+```
+
+```bash
 xinit check http rest             # only these checks
 ```
 
@@ -105,6 +109,13 @@ Formats:
   line per check.
 - `prom`: the statuses as numbers and the metrics, in the text format of Prometheus:
   see [metrics.md](metrics.md).
+
+## Health
+
+`xinit check --health` answers what only reads an exit code, as the health check of a
+container: 0 for healthy, 1 for unhealthy. It runs the checks of `ACT_ON`, and XWiki is
+unhealthy when one of them is `crit` outside a maintenance. It is described in
+[containers.md](containers.md#the-health-check), and works on a host too.
 
 ## Checks
 

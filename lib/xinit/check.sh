@@ -111,11 +111,78 @@ xinit_checks_run() {
   done
 }
 
-# xinit_cmd_check [--format text|json|nagios|prom] [check...]: the `xinit check` command.
+# _xinit_check_health <check...>: tell from the results of the checks whether XWiki is healthy,
+# as `xinit watch` would: unhealthy when one of them is crit, and no maintenance is on. Sets
+# XINIT_HEALTH[HEALTHY] (true, false), [REASON] and [FAILED] (the names of the failed checks),
+# and [MESSAGE].
+declare -gA XINIT_HEALTH=()
+_xinit_check_health() {
+  local i failed="" names="" unknown="" rc=0
+  XINIT_HEALTH=([HEALTHY]=true [REASON]=healthy [FAILED]="" [MESSAGE]="no check that counts has failed")
+  if [ $# -eq 0 ]; then
+    XINIT_HEALTH[REASON]=no-check
+    XINIT_HEALTH[MESSAGE]="no check counts: ACT_ON names none that CHECKS has"
+    return 0
+  fi
+  for i in "${!XINIT_RESULT_CHECK[@]}"; do
+    case "${XINIT_RESULT_STATUS[$i]}" in
+      crit)
+        failed+="${failed:+, }${XINIT_RESULT_CHECK[$i]} (${XINIT_RESULT_REASON[$i]})"
+        names+="${names:+ }${XINIT_RESULT_CHECK[$i]}"
+        ;;
+      unknown) unknown+="${unknown:+, }${XINIT_RESULT_CHECK[$i]} (${XINIT_RESULT_REASON[$i]})" ;;
+    esac
+  done
+  if [ -z "$failed" ]; then
+    [ -z "$unknown" ] && return 0
+    # Not a failure, and not a proof of health.
+    XINIT_HEALTH[REASON]=unknown
+    XINIT_HEALTH[MESSAGE]="$unknown could not tell: not counted as a failure"
+    return 0
+  fi
+  XINIT_HEALTH[FAILED]="$names"
+  # The maintenance is read, as everything here: nothing is written.
+  xinit_maint_load || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    XINIT_HEALTH[REASON]=maintenance-unknown
+    XINIT_HEALTH[MESSAGE]="$failed failed, but the maintenance cannot be read: taken for one"
+  elif [ "$rc" -eq 0 ] && xinit_maint_active; then
+    XINIT_HEALTH[REASON]=maintenance
+    XINIT_HEALTH[MESSAGE]="$failed failed during a maintenance"
+  else
+    XINIT_HEALTH[HEALTHY]=false
+    XINIT_HEALTH[REASON]=failed
+    XINIT_HEALTH[MESSAGE]="$failed failed"
+  fi
+}
+
+# _xinit_check_health_json: print the "health" member of the JSON output.
+_xinit_check_health_json() {
+  local name sep=""
+  printf '"health":{"healthy":%s,"reason":"%s","failed":[' \
+    "${XINIT_HEALTH[HEALTHY]}" "${XINIT_HEALTH[REASON]}"
+  for name in ${XINIT_HEALTH[FAILED]}; do
+    printf '%s"%s"' "$sep" "$name"
+    sep=","
+  done
+  printf '],"message":%s}' "$(xinit_json_string "${XINIT_HEALTH[MESSAGE]}")"
+}
+
+# xinit_cmd_check [--health] [--format text|json|nagios|prom] [check...]: the `xinit check`
+# command.
+#
+# With --health the answer is for what only reads an exit code, as the health check of a
+# container: 0 for healthy, 1 for unhealthy. The checks are those of ACT_ON that CHECKS has, and
+# XWiki is unhealthy when one of them is crit outside a maintenance: what makes `xinit watch`
+# count a failure. A warn or an unknown is healthy, so XWiki that starts is.
 xinit_cmd_check() {
-  local format=text names=() name
+  local format=text names=() name health="" acting=() known
   while [ $# -gt 0 ]; do
     case "$1" in
+      --health)
+        health=1
+        shift
+        ;;
       --format)
         [ $# -ge 2 ] || xinit_die "--format needs a value" "$XINIT_EXIT_USAGE"
         format="$2"
@@ -136,6 +203,19 @@ xinit_cmd_check() {
     text | json | nagios | prom) ;;
     *) xinit_die "check: unknown format $format (text, json, nagios, prom)" "$XINIT_EXIT_USAGE" ;;
   esac
+  if [ -n "$health" ]; then
+    [ "${#names[@]}" -eq 0 ] ||
+      xinit_die "check --health takes no check: the checks are those of ACT_ON" "$XINIT_EXIT_USAGE"
+    case "$format" in
+      text | json) ;;
+      *) xinit_die "check --health prints text or json" "$XINIT_EXIT_USAGE" ;;
+    esac
+    for name in ${XINIT_CFG[ACT_ON]//,/ }; do
+      acting+=("$name")
+    done
+    xinit_checks_known "${acting[@]}" ||
+      xinit_die "ACT_ON: unknown check $XINIT_CHECK_UNKNOWN (the checks are: ${XINIT_CHECK_NAMES[*]})"
+  fi
   if [ "${#names[@]}" -eq 0 ]; then
     # CHECKS is a list separated by spaces or commas.
     for name in ${XINIT_CFG[CHECKS]//,/ }; do
@@ -145,7 +225,29 @@ xinit_cmd_check() {
   xinit_checks_known "${names[@]}" ||
     xinit_die "unknown check: $XINIT_CHECK_UNKNOWN (the checks are: ${XINIT_CHECK_NAMES[*]})" \
       "$XINIT_EXIT_USAGE"
-  xinit_checks_run "${names[@]}" || true
-  xinit_results_print "$format"
-  return "$(xinit_status_exit_code "$(xinit_results_status)")"
+  if [ -z "$health" ]; then
+    xinit_checks_run "${names[@]}" || true
+    xinit_results_print "$format"
+    return "$(xinit_status_exit_code "$(xinit_results_status)")"
+  fi
+
+  # The checks that do not count would only take time: a health check has little.
+  known=" ${acting[*]} "
+  acting=()
+  for name in "${names[@]}"; do
+    [[ "$known" == *" $name "* ]] && acting+=("$name")
+  done
+  xinit_checks_run "${acting[@]}" || true
+  _xinit_check_health "${acting[@]}"
+  if [ "$format" = json ]; then
+    xinit_results_print json "$(_xinit_check_health_json)"
+  else
+    [ "${#XINIT_RESULT_CHECK[@]}" -eq 0 ] || xinit_results_print text
+    if [ "${XINIT_HEALTH[HEALTHY]}" = true ]; then
+      printf 'health: healthy, %s\n' "${XINIT_HEALTH[MESSAGE]}"
+    else
+      printf 'health: unhealthy, %s\n' "${XINIT_HEALTH[MESSAGE]}"
+    fi
+  fi
+  [ "${XINIT_HEALTH[HEALTHY]}" = true ]
 }

@@ -2,7 +2,7 @@
 # Single entry point for xinit's tests, for people and agents. See docs/TESTING.md.
 #
 # Usage: tests/run.sh [options]
-#   --suite S        lint | unit | integration | all (default: all). Repeatable.
+#   --suite S        lint | unit | integration | container | all (default: all). Repeatable.
 #   --variant V      image variant for integration tests (default: tomcat10-pgsql). Repeatable.
 #   --filter REGEX   only run the tests whose name matches (bats --filter)
 #   --reuse NAME     run the integration tests in an existing container instead of a fresh one
@@ -11,6 +11,8 @@
 #   --out DIR        results directory (default: tests/results/<UTC timestamp>)
 #
 # A missing image is pulled from $XINIT_TEST_REGISTRY when it is set, and built otherwise.
+# The container suite uses the official image of XWiki ($XINIT_TEST_OFFICIAL_IMAGE, default
+# xwiki:lts-postgres-tomcat) and one of PostgreSQL ($XINIT_TEST_POSTGRES_IMAGE, postgres:17).
 #
 # Results: <out>/summary.json (read this), <out>/<suite>[-<variant>].tap and .log.
 # Exit code: 0 when every selected suite passed, 1 when a test failed, 2 on a setup error.
@@ -46,7 +48,7 @@ while (($#)); do
 done
 ((${#SUITES[@]})) || SUITES=(all)
 ((${#VARIANTS[@]})) || VARIANTS=(tomcat10-pgsql)
-[[ " ${SUITES[*]} " == *" all "* ]] && SUITES=(lint unit integration)
+[[ " ${SUITES[*]} " == *" all "* ]] && SUITES=(lint unit integration container)
 [ -n "$REUSE" ] && ((${#VARIANTS[@]} > 1)) && die "--reuse takes a single --variant"
 OUT="${OUT:-$REPO/tests/results/$(date -u +%Y%m%dT%H%M%SZ)}"
 mkdir -p "$OUT"
@@ -143,11 +145,31 @@ run_integration() {
   tap_result "integration-$variant" "$OUT/integration-$variant.tap" "$rc"
 }
 
+# The container tests: xinit with the official image of XWiki, in containers each test file
+# starts and removes.
+run_container() {
+  local image rc args=(--formatter tap --timing)
+  command -v docker >/dev/null || { skipped_result container "docker is not installed"; return; }
+  [ -n "$FILTER" ] && args+=(--filter "$FILTER")
+  for image in "${XINIT_TEST_OFFICIAL_IMAGE:-xwiki:lts-postgres-tomcat}" \
+    "${XINIT_TEST_POSTGRES_IMAGE:-postgres:17}"; do
+    docker image inspect "$image" >/dev/null 2>&1 && continue
+    docker pull -q "$image" >>"$OUT/container.log" 2>&1 ||
+      { skipped_result container "the image $image could not be pulled, see container.log"; FAILED=1; return; }
+  done
+  echo "container tests with ${XINIT_TEST_OFFICIAL_IMAGE:-xwiki:lts-postgres-tomcat}"
+  XC_PREFIX="xinit-ct-$$" XC_OUT="$OUT" bats "${args[@]}" "$REPO/tests/container" \
+    >"$OUT/container.tap" 2>>"$OUT/container.log"
+  rc=$?
+  tap_result container "$OUT/container.tap" "$rc"
+}
+
 for suite in "${SUITES[@]}"; do
   case "$suite" in
     lint) run_lint ;;
     unit) run_unit ;;
     integration) for v in "${VARIANTS[@]}"; do run_integration "$v"; done ;;
+    container) run_container ;;
     *) die "unknown suite: $suite" ;;
   esac
 done

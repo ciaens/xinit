@@ -12,6 +12,8 @@
 - [checks.md](checks.md): reference of `xinit layout` and `xinit check`: layout keys, statuses,
   reasons and metrics of each check. The configuration keys are in
   [`../etc/xinit.conf.example`](../etc/xinit.conf.example).
+- [containers.md](containers.md): xinit with XWiki in Docker or Kubernetes: the health check of
+  a container.
 - [acting.md](acting.md): reference of `xinit setup` (the systemd units), `xinit watch` (the
   restart policy) and `xinit maint`, and of the state and lock of an instance.
 - [reporting.md](reporting.md): reference of `xinit report`: what the diagnostics archive holds,

@@ -16,6 +16,7 @@ hardening.
   - `TESTING.md` is the test procedure and the scenario catalogue;
   - `test-env.md` describes the test images;
   - `checks.md` is the reference of `xinit layout` and `xinit check`;
+  - `containers.md` is the reference of xinit with XWiki in containers;
   - `acting.md` is the reference of `xinit setup`, `xinit watch` and `xinit maint`, and of the
     state and lock of an instance;
   - `reporting.md` is the reference of `xinit report`;
@@ -26,8 +27,9 @@ hardening.
 What exists: `xinit layout` and `xinit check` (Phase 1), which only read, `xinit maint`,
 `xinit watch` and `xinit setup` (Phase 2), with the commands the installed units run (`act`,
 `notify`, `warmup`), `xinit report` with the notifications by mail and to a webhook, and the
-metrics for Prometheus (Phase 3). Phase 4 (containers) is in progress: the profile `container`
-and `LOG_SOURCE=file:` exist.
+metrics for Prometheus (Phase 3). Phase 4 (containers) is in progress: the profile `container`,
+`LOG_SOURCE=file:` and `xinit check --health` exist, with the example image
+`container/examples/xwiki-health.Dockerfile`.
 
 Load the XWiki plugin from https://github.com/xwiki/xwiki-dev-llm (clone it, then
 `claude plugin marketplace add <clone>` and `claude plugin install xwiki@xwiki-dev-llm`). It holds
@@ -41,6 +43,10 @@ tests/run.sh --suite lint --suite unit          # fast, no Docker
 
 ```bash
 tests/run.sh --suite integration --variant tomcat10-pgsql   # needs Docker and the test image
+```
+
+```bash
+tests/run.sh --suite container                  # needs Docker and the official image of XWiki
 ```
 
 ```bash
@@ -182,6 +188,15 @@ These are verified on XWiki 18.9.0 / 17.10 with the Debian packages. The details
 - A container that joins the PID namespace of another is killed when that other one stops. The
   first process of a namespace gets no `SIGKILL` nor `SIGSTOP` from inside it.
 - Docker and compose restart nothing when a container is unhealthy.
+- The entry point of the official image is a script that ends in the JVM: for its first
+  seconds the first process of the container is not `java` yet. The official image, not
+  provisioned, answers the wizard (302) less than a minute after its start.
+- Docker keeps the exit code and the output of the last five health checks
+  (`docker inspect -f '{{json .State.Health}}'`). A success during the start period makes the
+  container `healthy` at once.
+- The container tests (`tests/container/`) start their own containers in `setup_file` and
+  remove them in `teardown_file` (`xc_cleanup`). `.dockerignore` keeps everything but `bin`,
+  `lib` and `etc` out of an image build.
 - The unit test fixtures of the test images stand for hosts that run systemd
   (`run/systemd/system` exists there): `docker-postgres-tomcat` is the official image.
 - Guests can read most pages, REST included. To check credentials, use

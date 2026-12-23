@@ -78,10 +78,20 @@ As [../checks.md](../checks.md) describes. Found while coding:
 - With a small heap the JVM of the official image ended at once, and the errors it printed
   itself were not in `xwiki.log`: the oom check sees what XWiki logged, not more.
 
-### 4.2 `xinit check --health`
-- a short timeout and no side effects;
-- the grace period of `STARTUP_GRACE`, so a starting wiki is not killed by its liveness probe;
-- an example of an image made from the official one, with `HEALTHCHECK`.
+### 4.2 `xinit check --health` (done)
+
+As [../containers.md](../containers.md) describes, with the example image
+`container/examples/xwiki-health.Dockerfile`. Found while coding:
+- **Only the checks of `ACT_ON` run**: the others cannot change the answer, and the time of a
+  health check is short. So `--health` takes no check.
+- **A maintenance makes the answer healthy**, as it stops `xinit watch` from restarting: an
+  administrator who works on XWiki in its container is not cut short by the runtime.
+- **The time is the one of `HTTP_TIMEOUT`**: the example image lowers it to 10 seconds. There is
+  no other time limit in xinit.
+- **Healthy is not ready**: XWiki that starts is healthy, so Docker says `healthy` from the
+  first check. A readiness probe is another question, left open.
+- **The container tests are a suite of their own** (`tests/container/`, `--suite container`):
+  they run on the host with Docker, against the official image.
 
 ### 4.3 Thread dumps and the report
 

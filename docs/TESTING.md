@@ -1,6 +1,6 @@
 # Testing xinit
 
-There are three test layers. All run through one command, `tests/run.sh`, which writes a
+There are four test layers. All run through one command, `tests/run.sh`, which writes a
 machine-readable summary. The layers:
 
 | Layer | What | Where | Needs | Time |
@@ -8,13 +8,18 @@ machine-readable summary. The layers:
 | **lint** | `shellcheck -x -S warning` on the new tree (`bin/`, `lib/`) and the tests | host | shellcheck | seconds |
 | **unit** | functions in isolation; external commands (`systemctl`, `curl`, `dpkg-query`, `psql`, `jcmd`) are fakes on `PATH`; inputs are real files from `tests/fixtures/` | host | bats | seconds |
 | **integration** | xinit against a real XWiki in a systemd container, with faults injected | host → `docker exec` | bats, Docker, the test image | minutes |
+| **container** | xinit with the official image of XWiki, as it is: not provisioned, no systemd | host → `docker` | bats, Docker, the images `xwiki:lts-postgres-tomcat` and `postgres:17` | minutes |
 
 `xinit-application/` (1.3.x) is not linted or tested. It is legacy and is replaced in Phase 6.
 
 ## Running
 
 ```bash
-tests/run.sh                                        # lint + unit + integration on tomcat10-pgsql
+tests/run.sh                                        # lint + unit + integration on tomcat10-pgsql + container
+```
+
+```bash
+tests/run.sh --suite container                      # xinit with the official image of XWiki
 ```
 
 ```bash
@@ -35,6 +40,10 @@ tests/run.sh --suite integration --filter 'S-HTTP' --reuse xinit-tomcat10-pgsql 
   it, or `--reuse NAME` to run in a container you already started (faster, but state from earlier
   runs may leak into it).
 - Behind an HTTPS-intercepting proxy, export `XINIT_TEST_CA` (see test-env.md).
+- The container suite pulls its two images when they are missing. Others are named with
+  `XINIT_TEST_OFFICIAL_IMAGE` and `XINIT_TEST_POSTGRES_IMAGE`. Each of its test files starts its
+  own containers and removes them; what they printed is kept in the results as
+  `container-<name>.log`.
 
 ### Results
 
@@ -248,14 +257,14 @@ DESIGN.md's statuses and exit codes: 0 ok, 1 warn, 2 crit, 3 unknown.
 | S-PROM-01 | 3 | `check --format prom`; `watch` with `PROM_TEXTFILE_DIR`, healthy, then a failed run during a maintenance; then a directory of another user | valid text format (`tests/prom-check.py`, and `promtool check metrics` when available); `check` writes nothing; the file is `xinit-<instance>.prom`, 0644, alone in its directory, with the statuses, the failed runs and the maintenance; root writes nothing in the directory of another user, says so once, and goes on |
 | S-PROM-02 | 3 | `xinit setup` with `PROM_TEXTFILE_DIR`, a directory of root; then `setup` again, then `--undo` | the job writes `xinit-<instance>.prom` in `/var/cache/xinit` as `xinit`, and nothing in the directory of the collector; the link there leads to it from the start, and another user reads valid metrics through it, written again at each run; `--undo` removes the link and nothing else |
 
-### Containers: `60-container.bats` (Phase 4; uses the official `xwiki` image, not the systemd test image)
+### Containers: `tests/container/` (Phase 4; the official `xwiki` image, not the systemd test image), and unit tests on its files
 | Id | Phase | Setup | Expected |
 |---|---|---|---|
-| S-CONT-01 | 4 | xinit inside the official image | the layout is found with no configuration, profile `container`; every check runs; `check --health` exit 0; no `systemctl` attempted |
-| S-CONT-02 | 4 | frozen JVM | `check --health` exits 1 within the timeout |
+| S-CONT-01 | 4 | xinit inside the official image, with a `HEALTHCHECK` | the layout is found with no configuration, profile `container`; every check runs; `check --health` exit 0, and Docker says `healthy`; nothing written; no `systemctl` attempted |
+| S-CONT-02 | 4 | frozen JVM; then the same during a maintenance | `check --health` exits 1 within the timeout, and Docker says `unhealthy` and restarts nothing; `healthy` again once the JVM runs; exit 0 during a maintenance |
 | S-CONT-03 | 4 | sidecar with a shared PID namespace | the layout and the checks read the files of XWiki through its JVM, with `BASE_URL` configured; report holds a thread dump |
 | S-CONT-04 | 4 | network-only sidecar | http/rest/db checks only, the others `unknown` |
-| S-CONT-05 | 4 | just started | the grace period: not unhealthy while starting |
+| S-CONT-05 | 4 | just started | the grace period: never unhealthy from the start of the container until XWiki answers |
 
 ### Packaging and migration: `80-install.bats`
 | Id | Phase | Setup | Expected |

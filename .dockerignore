@@ -1,0 +1,5 @@
+# What an image of xinit is made of: the rest stays out of the build context.
+*
+!bin
+!lib
+!etc
