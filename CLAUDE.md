@@ -29,8 +29,10 @@ What exists: `xinit layout` and `xinit check` (Phase 1), which only read, `xinit
 `notify`, `warmup`), `xinit report` with the notifications by mail and to a webhook, and the
 metrics for Prometheus (Phase 3). Phase 4 (containers) is in progress: the profile `container`,
 `LOG_SOURCE=file:` and `xinit check --health` exist, with the example image
-`container/examples/xwiki-health.Dockerfile`; `xinit report` works in a container, and
-`container/Dockerfile` is the image of xinit for a sidecar.
+`container/examples/xwiki-health.Dockerfile`; `xinit report` works in a container;
+`container/Dockerfile` is the image of xinit for a sidecar, on Alpine; `xinit run` runs
+`xinit watch` there, which restarts XWiki on request (`CONTAINER_RESTART=signal`), with the
+example `container/examples/compose.yaml`.
 
 Load the XWiki plugin from https://github.com/xwiki/xwiki-dev-llm (clone it, then
 `claude plugin marketplace add <clone>` and `claude plugin install xwiki@xwiki-dev-llm`). It holds
@@ -107,6 +109,8 @@ tests/fixtures/collect.sh                       # rebuild tests/fixtures/ from t
   - Root makes or removes a link only in a directory that root alone can write in
     (`_xinit_setup_root_dir`), and removes only a link that is the one setup makes.
   - The time comes from `xinit_now`, so that tests can set it with `XINIT_TEST_NOW`.
+  - What xinit records in the system log goes through `xinit_log_journal` or
+    `xinit_notify_journal`: under `xinit run` it is the output of the container.
   - `kill` is a bash builtin, which a unit test cannot replace: send signals with `xinit_signal`.
     A unit test must never signal a real process: the PIDs of the fixtures are not ours.
 - **Configuration keys**: `etc/xinit.conf.example` is their reference. A unit test fails when it
@@ -188,8 +192,20 @@ These are verified on XWiki 18.9.0 / 17.10 with the Debian packages. The details
   is in the output of the container only, a `kill -3` thread dump included.
 - From a container that shares the PID namespace of XWiki, `/proc/<pid>/root` and `jattach` work
   for the user of the JVM with the default capabilities, and not for another user.
-- A container that joins the PID namespace of another is killed when that other one stops. The
-  first process of a namespace gets no `SIGKILL` nor `SIGSTOP` from inside it.
+- A container that joins the PID namespace of another is killed (137) when that other one
+  stops, and Docker does not start it again, whatever its restart policy: the compose example
+  has a third container that only holds the namespace. The first process of a namespace gets
+  no `SIGKILL` nor `SIGSTOP` from inside it.
+- `docker kill`, with any signal, marks a container as stopped by hand: its restart policy no
+  longer applies until it is started again. A test that expects a restart by Docker freezes
+  the JVM from inside the namespace (`docker exec … kill -STOP`).
+- A process stopped with `SIGSTOP` takes `SIGTERM` when it continues only; `SIGKILL` ends it
+  at once.
+- The image of xinit is Alpine: musl, busybox, and the GNU tools that are installed on top.
+  grep 3.12 warns of a backslash before a slash in an expression; musl says "Name does not
+  resolve". The unit suite passes there (`apk add bats python3`, then `bats tests/unit`).
+- bash runs a signal trap once the command in the foreground has ended, and, killed by
+  `SIGTERM` while it waits for one, does not run its `EXIT` trap: `xinit run` lets a run end.
 - Docker and compose restart nothing when a container is unhealthy.
 - `jattach <pid> threaddump` prints two lines of its own before the dump, and waits for ever on
   a JVM stopped with `kill -STOP`. `jcmd <pid> Thread.print` prints `<pid>:` first.
@@ -200,7 +216,7 @@ These are verified on XWiki 18.9.0 / 17.10 with the Debian packages. The details
 - A process inside a container of this session cannot reach the proxy (it listens on the
   loopback of the host): an image build that installs packages needs `--network host`, and a
   base image that trusts `/root/.ccr/ca-bundle.crt` (`xc_build_sidecar`). The proxy refuses
-  plain HTTP.
+  plain HTTP. Alpine's packages come over HTTPS.
 - The entry point of the official image is a script that ends in the JVM: for its first
   seconds the first process of the container is not `java` yet. The official image, not
   provisioned, answers the wizard (302) less than a minute after its start.

@@ -4,9 +4,10 @@ XWiki in a container has no systemd: what runs the container starts it again. xi
 whether XWiki is healthy, and that runtime acts. How xinit finds XWiki there is in
 [checks.md](checks.md#in-a-container).
 
-What exists: the health check of the container of XWiki, and the report, from that container
-or from another one. Running xinit every minute in a sidecar, and the examples for compose and
-Kubernetes, are not written yet.
+What exists: the health check of the container of XWiki; the report, from that container or
+from another one; and xinit in a container of its own beside XWiki, a sidecar, which checks
+XWiki every minute, tells when it fails, and restarts it if asked to, with an example for
+compose. The example for Kubernetes is not written yet.
 
 ## The health check
 
@@ -78,25 +79,123 @@ where xinit runs:
 | thread dumps | when `jattach` or a JDK is added to the image; else the JVM is asked with a signal, and the dumps are in the output of the container | yes, with `jattach` |
 | disk | yes | yes, with the permanent directory of XWiki read through its JVM |
 | sockets | when `ss` is added to the image | only when the two containers share their network, as in a pod |
-| database | when a client of the database and a credentials file are added | with a credentials file |
+| database | when a client of the database and a credentials file are added | when the image is built with a client, and with a credentials file |
+
+## xinit beside XWiki
 
 ### The image of xinit
 
-[`container/Dockerfile`](../container/Dockerfile) is xinit in an image of its own, for a
-sidecar: Debian with `curl`, `ps`, `jattach` and the clients of PostgreSQL and MariaDB.
+[`container/Dockerfile`](../container/Dockerfile) is xinit in an image of its own: Alpine with
+`bash`, `curl`, `ps`, `jattach` and the GNU tools xinit is tested with.
 
 ```bash
 docker build -f container/Dockerfile -t xinit .
 ```
 
-- **XWiki joins the PID namespace of the sidecar**, not the other way: a container that joins
-  the namespace of XWiki is killed each time XWiki stops. The sidecar needs a first process that
-  stays, as `docker run --init` gives.
+- **It weighs 37 MB**, 19 MB compressed: Alpine is 13 of them, `curl` with its TLS library 8.
+- **It has no client of a database**: the two weigh more than all the rest (PostgreSQL 3 MB,
+  MariaDB 36 MB). Without one the db check tells whether the port answers, and the report has
+  no database section. To add them:
+  ```bash
+  docker build -f container/Dockerfile --build-arg DB_CLIENTS=postgresql17-client -t xinit .
+  ```
+- **It is published nowhere yet**: build it from the sources.
 - **The sidecar runs as the user of the JVM**, root with the official image: the kernel then
   lets it read the files of XWiki through `/proc/<pid>/root`, and `jattach` ask the JVM. It
   needs no added capability.
-- **Its one setting is the URL of XWiki**, `XINIT_BASE_URL`: `localhost` is not XWiki there.
+- **Its settings are variables of the container**: `XINIT_BASE_URL`, the URL of XWiki, since
+  `localhost` is not XWiki there, and `XINIT_PROFILE=container`, with which xinit also checks
+  an XWiki whose JVM is gone.
 - A thread dump taken with `jattach` makes the JVM open a socket in its own `/tmp`.
+
+### The PID namespace
+
+xinit sees the JVM of XWiki, and its files, when both are in the same PID namespace. Who holds
+that namespace matters: **a container is killed when the PID namespace it joined goes**, and
+Docker does not start it again.
+
+| The namespace is the one of | What happens |
+|---|---|
+| XWiki | xinit is killed each time XWiki stops, and stays stopped. The JVM is the first process of the namespace: `SIGKILL` from xinit does nothing to it. |
+| xinit | XWiki is killed, without the time to stop, each time xinit stops: also for a new image of xinit. It stays stopped. |
+| a third container that does nothing | XWiki and xinit stop, start and are replaced without each other. The JVM is not the first process: xinit can end it. |
+
+The compose example uses the third: a container that sleeps, as the pause container of a pod
+of Kubernetes. After a restart of Docker, the three come back in the right order.
+
+### `xinit run`
+
+```bash
+xinit run             # xinit watch, again and again, until SIGTERM
+```
+
+`xinit run` stands for the systemd timer of a host: it runs [`xinit watch`](acting.md#watch)
+every `RUN_INTERVAL` (a minute), each time as a process of its own.
+
+- **What a run records goes to the error output**, which is the log of the container
+  (`docker compose logs xinit`): each failed run, each notification, the report that was
+  stored, the first healthy run after failures. A healthy run says nothing.
+- **A run that fails does not end the loop**: the log says with which status it ended.
+- **It stops with `SIGTERM`**, once the run in progress has ended: a run that makes a report
+  can take a minute or two, so give the container that time (`stop_grace_period`).
+- **Its state has to be kept**: `/var/lib/xinit` is a volume. It holds the count of the failed
+  runs, the maintenance and the reports.
+- **A maintenance** is set in that container: `docker compose exec xinit xinit maint on`.
+- `--count N` ends after N runs, with the status of the last: for a test.
+- The mail and the webhook are set as on a host: see [notifications.md](notifications.md).
+
+### When XWiki fails
+
+A check of `ACT_ON` that is `crit` for `RESTART_AFTER` runs in a row is a failure, as on a
+host. What xinit then does is a setting:
+
+| `CONTAINER_RESTART` | What `xinit watch` does |
+|---|---|
+| `no` (the default) | It stores a report and tells that XWiki fails, once, until a run finds XWiki healthy: the notification `failing`. It does nothing to XWiki. |
+| `signal` | It stores a report, then stops the JVM: `SIGTERM` and `SIGCONT`, then `SIGKILL` if the JVM is still there a minute later. The container of XWiki ends with its JVM, and **what runs it starts it again**: `restart: unless-stopped` with compose. |
+
+- **xinit starts nothing.** Without a restart policy, XWiki stays stopped after `signal`.
+- `COOLDOWN` and `MAX_RESTARTS` hold as on a host.
+- `RESTART_CMD`, when set, is run in place of the signal.
+- **An XWiki whose container is stopped** has no JVM to stop: with `signal` the notification
+  says that the restart failed. When its name no longer resolves, the http check cannot tell,
+  and xinit says that XWiki is no longer watched (`cannot-check`). Set a maintenance before
+  stopping XWiki on purpose.
+- **`docker kill`, with any signal, makes Docker forget the restart policy** of a container
+  until it is started again: to try this out, freeze the JVM from inside the namespace
+  (`docker compose exec xinit kill -STOP <pid>`).
+
+### The compose example
+
+[`container/examples/compose.yaml`](../container/examples/compose.yaml): XWiki, PostgreSQL,
+xinit, and the container that holds their PID namespace.
+
+```bash
+DB_PASSWORD=... docker compose -f container/examples/compose.yaml up -d
+```
+
+```bash
+docker compose -f container/examples/compose.yaml logs xinit
+```
+
+```bash
+docker compose -f container/examples/compose.yaml exec xinit xinit check
+```
+
+- The first start builds the image of xinit from the sources.
+- xinit restarts nothing until `XINIT_CONTAINER_RESTART: signal` is uncommented.
+- A new image of xinit replaces its container only: XWiki goes on.
+
+Verified with the official image `xwiki:lts-postgres-tomcat`, with a run every 10 seconds and
+`RESTART_AFTER=2`: 54 seconds after its JVM was frozen, xinit had stored a report with the
+log and stopped the JVM, Docker had started XWiki again, and xinit found it healthy once it
+answered. Without the setting, the same freeze gave one notification and one report, and
+XWiki was left as it was.
+
+### By hand
+
+A sidecar for one report, without compose: here XWiki joins the namespace of the sidecar,
+which is enough for a try.
 
 ```bash
 docker run -d --name xinit --init --network wiki -e XINIT_BASE_URL=http://xwiki:8080 \

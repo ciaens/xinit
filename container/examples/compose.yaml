@@ -1,0 +1,79 @@
+# XWiki with its database, and xinit beside it: xinit checks XWiki every minute, tells when it
+# fails, with a report, and restarts it if asked to.
+#
+# From the root of the xinit sources, with the password of the database in DB_PASSWORD, or in
+# a .env file beside this one:
+#
+#   docker compose -f container/examples/compose.yaml up -d
+#
+# What xinit says is its output: `docker compose logs xinit`. See docs/containers.md.
+
+services:
+  # Holds the PID namespace that XWiki and xinit share, and does nothing else. XWiki and xinit
+  # then stop, start and get a new image without each other: a container is killed when the
+  # PID namespace it is in goes.
+  pidns:
+    image: alpine:3.22
+    command: ["sleep", "infinity"]
+    init: true
+    network_mode: none
+    restart: unless-stopped
+
+  xwiki:
+    image: xwiki:lts-postgres-tomcat
+    pid: "service:pidns"
+    # What starts XWiki again when xinit has stopped it, and when it ends by itself.
+    restart: unless-stopped
+    depends_on:
+      - db
+    ports:
+      - "${XWIKI_PORT:-8080}:8080"
+    environment:
+      DB_HOST: db
+      DB_USER: xwiki
+      DB_PASSWORD: ${DB_PASSWORD:?set the password of the database in DB_PASSWORD}
+      DB_DATABASE: xwiki
+    volumes:
+      - xwiki-data:/usr/local/xwiki
+
+  xinit:
+    # The first start builds the image from these sources.
+    image: ${XINIT_IMAGE:-xinit}
+    build:
+      context: ../..
+      dockerfile: container/Dockerfile
+    pid: "service:pidns"
+    command: ["run"]
+    restart: unless-stopped
+    # A run in progress ends first: it may be making a report.
+    stop_grace_period: 2m
+    environment:
+      # A key of etc/xinit.conf.example is set as XINIT_<KEY>.
+      # With the profile set, xinit also checks an XWiki whose JVM is gone.
+      XINIT_PROFILE: container
+      XINIT_BASE_URL: http://xwiki:8080
+      # By default xinit restarts nothing. With this it stops the JVM of an XWiki that fails,
+      # and the restart policy above starts XWiki again.
+      #XINIT_CONTAINER_RESTART: signal
+      # Where the notifications go. A webhook is a file: see docs/notifications.md.
+      #XINIT_MAIL: admin@example.org
+      #XINIT_MAIL_SMTP_URL: smtp://mail.example.org:25
+    volumes:
+      # What xinit remembers between two runs, the maintenance, and the reports.
+      - xinit-state:/var/lib/xinit
+
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: xwiki
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set the password of the database in DB_PASSWORD}
+      POSTGRES_DB: xwiki
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale-provider=builtin --locale=C.UTF-8
+    volumes:
+      - db-data:/var/lib/postgresql/data
+
+volumes:
+  xwiki-data:
+  xinit-state:
+  db-data:

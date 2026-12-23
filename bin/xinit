@@ -74,6 +74,8 @@ fi
 . "$XINIT_LIB_DIR/report.sh"
 # shellcheck source=../lib/xinit/watch.sh
 . "$XINIT_LIB_DIR/watch.sh"
+# shellcheck source=../lib/xinit/run.sh
+. "$XINIT_LIB_DIR/run.sh"
 # shellcheck source=../lib/xinit/warmup.sh
 . "$XINIT_LIB_DIR/warmup.sh"
 # shellcheck source=../lib/xinit/setup.sh
@@ -91,6 +93,7 @@ Commands:
   layout     show how this XWiki installation was detected
   check      run the checks (read-only)
   watch      run the checks and restart XWiki after repeated failures (--dry-run)
+  run        run 'watch' again and again, where no timer does: in a container
   report     build a diagnostics report (--output FILE, --send to mail it)
   maint      maintenance mode: on [--for DURATION] [--reason TEXT] | off | status
   setup      install the systemd units that run xinit by itself (--dry-run, --undo)
@@ -167,7 +170,7 @@ main() {
       xinit_config_load
       xinit_cmd_watch "${ARGS[@]:1}" || exit $?
       ;;
-    setup | act | notify | warmup | report)
+    setup | act | notify | warmup | report | run)
       xinit_instance_resolve "$OPT_INSTANCE"
       xinit_config_load
       "xinit_cmd_$cmd" "${ARGS[@]:1}" || exit $?

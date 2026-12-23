@@ -46,8 +46,11 @@ _xinit_tcp_probe() {
   case "$rc:$error" in
     124:*) XINIT_TCP_ERROR=timeout ;;
     *"Connection refused"*) XINIT_TCP_ERROR=refused ;;
-    *"Name or service not known"* | *"name resolution"* | *"No address associated"*)
-      XINIT_TCP_ERROR=dns ;;
+    # The last one is how musl says it, on Alpine.
+    *"Name or service not known"* | *"name resolution"* | *"No address associated"* | \
+      *"Name does not resolve"*)
+      XINIT_TCP_ERROR=dns
+      ;;
     *) XINIT_TCP_ERROR="${error##*: }" ;;
   esac
   return 1

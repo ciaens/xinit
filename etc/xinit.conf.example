@@ -100,6 +100,12 @@
 # The command that restarts XWiki, when it is not `systemctl restart UNIT`. It is split on spaces
 # and run without a shell: no quotes, no variables, no pipes.
 #RESTART_CMD=
+# In a container, xinit restarts nothing by default: it tells that XWiki fails, once, with a
+# report. With "signal" it stops the JVM (SIGTERM, then SIGKILL after a minute), and what runs
+# the container starts XWiki again: a restart policy, or Kubernetes. See docs/containers.md.
+#CONTAINER_RESTART=no
+# How long `xinit run` waits between two runs of `xinit watch`.
+#RUN_INTERVAL=1min
 
 # ---- Reports ----------------------------------------------------------------------------------
 # `xinit report` builds one, and `xinit watch` before it restarts XWiki.

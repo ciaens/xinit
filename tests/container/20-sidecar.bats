@@ -18,7 +18,7 @@ setup_file() {
 }
 
 teardown_file() {
-  xc_cleanup "$IMAGE" "xinit-test/debian-ca:$XC_PREFIX"
+  xc_cleanup "$IMAGE" "xinit-test/alpine-ca:$XC_PREFIX"
 }
 
 in_sidecar() { docker exec -i "$SIDECAR" "$@"; }

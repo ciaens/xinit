@@ -132,6 +132,8 @@ One run:
 | `MAX_RESTARTS` | `3` | restarts at most in `MAX_RESTARTS_WINDOW` |
 | `MAX_RESTARTS_WINDOW` | `1h` | |
 | `RESTART_CMD` | | replaces `systemctl restart <UNIT>`; split on spaces, run without a shell, and its output is not read |
+| `CONTAINER_RESTART` | `no` | in a container: `signal` stops the JVM, for what runs the container to start XWiki again; see [containers.md](containers.md#when-xwiki-fails) |
+| `RUN_INTERVAL` | `1min` | the pause of `xinit run`, which runs `xinit watch` in a container |
 
 What never causes a restart:
 - a `warn`: a starting or slow XWiki, a kill by the kernel's OOM killer;
@@ -167,6 +169,7 @@ The output is the one of `xinit check`, plus what the run did. In JSON, the `wat
 | `maintenance-unknown` | none | failed, and the stored maintenance cannot be read |
 | `cooldown` | none | failed, less than `COOLDOWN` after a restart |
 | `flapping` | none | failed after `MAX_RESTARTS` restarts: no more restart until a healthy run |
+| `no-restart` | none | failed `RESTART_AFTER` times in a row in a container, where xinit restarts nothing unless told to: notified once, until a healthy run |
 | `threshold` | restart | failed `RESTART_AFTER` times in a row |
 | `locked` | none | another run holds the lock; no check was run. After 20 minutes without a run that ended, this is an error (exit 3) |
 | `no-installation` | none | there is no XWiki to watch (exit 3) |
@@ -179,8 +182,8 @@ The output is the one of `xinit check`, plus what the run did. In JSON, the `wat
   [reporting.md](reporting.md). It takes about 15 seconds. A JVM that is stopped or frozen gives
   no thread dump, and a report that cannot be written does not stop the restart.
 - What a run decides is recorded in the system log (`journalctl -t xinit`): each failed run, each
-  restart, and the first healthy run after failures. A restart, the `flapping` stop and
-  `cannot-check` are also notifications, each with a report: an entry with fields in the same
+  restart, and the first healthy run after failures. A restart, the `flapping` stop,
+  `no-restart` and `cannot-check` are also notifications, each with a report: an entry with fields in the same
   log, a mail when `MAIL` is set, and a request to the webhook when there is one. The mail and
   the request of a restart leave after the restart, and one that cannot be sent stops nothing.
 - While a maintenance is on, a run reminds of it: first when it has lasted

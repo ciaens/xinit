@@ -8,7 +8,7 @@ fighting the orchestrator.
 | Mode | Where xinit runs | Checks | Diagnostics | Restart |
 |---|---|---|---|---|
 | in-container | inside the official `xwiki` image, in a layer added to it | process, http, rest, oom, disk, db | thread dumps when `jattach` or `jcmd` is added too | never: `xinit check --health` gives the exit code, and what runs the container restarts it |
-| sidecar, shared PID namespace | its own small image (`container/Dockerfile`); XWiki joins its PID namespace (compose `pid: "service:xinit"`, k8s `shareProcessNamespace: true`) | all of the above | thread dumps with `jattach`, as the user of the JVM | never by default; with compose, on request, by stopping the JVM, which Docker starts again |
+| sidecar, shared PID namespace | its own small image (`container/Dockerfile`); XWiki and xinit join the PID namespace of a third container (compose `pid: "service:pidns"`, k8s `shareProcessNamespace: true`) | all of the above | thread dumps with `jattach`, as the user of the JVM | never by default; with compose, on request, by stopping the JVM, which Docker starts again |
 | sidecar, network only | its own image, nothing shared | http, rest, db | what the network shows | never |
 
 ## Verified on the official image
@@ -23,14 +23,16 @@ On `xwiki:lts-postgres-tomcat` (XWiki 17.10.16, Ubuntu 26.04), before any code:
   itself is in the output of the container only.
 - **A thread dump asked with `kill -3`** goes to the output of the container: xinit cannot
   read it back.
-- **`jattach`** (a package of Debian 13, 46 kB) gets a thread dump from that JRE, with the
+- **`jattach`** (a package of Debian 13 and of Alpine, under 50 kB) gets a thread dump from that JRE, with the
   `cpu=` and `nid=` of each thread. From a sidecar that shares the PID namespace it works as
   root with the default capabilities, and not as another user.
 - **A sidecar reads the files of XWiki** through `/proc/<pid>/root`, under the same conditions.
   `df` gives the right numbers for a volume read that way.
-- **The direction of the PID namespace matters.** A sidecar that joins the namespace of XWiki
-  is killed each time the container of XWiki stops. When XWiki joins the namespace of the
-  sidecar, the sidecar stays: this is also what a pod of Kubernetes does.
+- **Who holds the PID namespace matters.** A container is killed when the namespace it joined
+  goes, and Docker does not start it again. A sidecar in the namespace of XWiki dies with each
+  stop of XWiki; XWiki in the namespace of the sidecar is killed, with no time to stop, when
+  the sidecar stops or gets a new image. A third container that only sleeps holds it for both,
+  as the pause container of a pod of Kubernetes does.
 - **In a shared namespace, `SIGTERM` stops the JVM**, and the restart policy of Docker starts
   the container again. `SIGKILL` and `SIGSTOP` do nothing to the first process of a namespace
   when they come from inside it.
@@ -107,12 +109,25 @@ while coding:
 - **The sockets of a sidecar are its own**, not those of XWiki: the section is left out unless
   the two share their network.
 - **The image of xinit came with this step**, since the tests of the thread dumps need it:
-  323 MB, of which the clients of the databases are the most.
+  323 MB on Debian, of which the clients of the databases are the most. Step 4 made it smaller.
 
-### 4.4 `xinit run` and the compose example
-- `xinit run` in the image of xinit, and the restart on request.
-- `container/examples/compose.yaml`: xwiki, postgres and the sidecar.
-- The size of the image of xinit is a target to track.
+### 4.4 `xinit run` and the compose example (done)
+
+As [../containers.md](../containers.md#xinit-beside-xwiki) describes. Found while coding:
+- **The image of xinit is on Alpine**: 37 MB, 19 MB compressed, in place of 323 MB on Debian.
+  xinit needed two changes to run there: grep 3.12 warns of a backslash before a slash, and
+  musl words a name that does not resolve in its own way. The clients of the databases are a
+  build argument.
+- **A third container holds the PID namespace**, see above: found when stopping the sidecar
+  killed XWiki for good.
+- **A stopped process takes `SIGTERM` when it continues only**: the restart sends `SIGCONT`
+  too, as systemd does, and `SIGKILL` a minute later.
+- **`docker kill`, with any signal, turns the restart policy off** until the container is
+  started again: the tests freeze the JVM from inside the namespace.
+- **By default xinit tells, once, and restarts nothing**: a new notification, `failing`.
+- **With the profile set, xinit checks an XWiki whose JVM is gone**: else there is no
+  installation in sight, and nothing to check.
+- **What `xinit watch` records goes to the output of the container** under `xinit run`.
 
 ### 4.5 The Kubernetes example
 - `container/examples/k8s.yaml`: the probes and the sidecar.
@@ -120,7 +135,7 @@ while coding:
 ### 4.6 Log rotation (XINIT-7)
 
 ## Acceptance
-- `docker compose up` with the example gives `healthy`.
+- `docker compose up` with the example gives an XWiki that xinit watches, and finds healthy.
 - `docker kill -s STOP` on the JVM gives `unhealthy` within the configured retries. A JVM that
   is stopped gives no thread dump: the report of the sidecar holds one taken through the shared
   PID namespace on a JVM that runs.

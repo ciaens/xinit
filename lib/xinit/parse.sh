@@ -54,9 +54,10 @@ _xinit_xml_decode() {
   printf '%s\n' "$text"
 }
 
-# _xinit_regex_quote <text>: print it with the characters special in an ERE escaped.
+# _xinit_regex_quote <text>: print it with the characters special in an ERE escaped. A slash
+# is not one: grep 3.12 warns of a backslash before it.
 _xinit_regex_quote() {
-  printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|/]/\\&/g'
+  printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'
 }
 
 # xinit_xml_elements <file> <tag>: print the start tag of every element <tag> that is not in a

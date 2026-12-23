@@ -267,6 +267,8 @@ DESIGN.md's statuses and exit codes: 0 ok, 1 warn, 2 crit, 3 unknown.
 | S-CONT-03 | 4 | sidecar with a shared PID namespace | the layout and the checks read the files of XWiki through its JVM, with `BASE_URL` configured; the report holds three thread dumps taken with `jattach` and the log of XWiki, and not the sockets of the sidecar; no added capability |
 | S-CONT-04 | 4 | network-only sidecar | http/rest/db checks only, the others `unknown` |
 | S-CONT-05 | 4 | just started | the grace period: never unhealthy from the start of the container until XWiki answers |
+| S-CONT-06 | 4 | frozen JVM, xinit beside XWiki | by default: one notification `failing` with a report, reason `no-restart`, and nothing done to XWiki; with `CONTAINER_RESTART=signal`: `SIGTERM` and `SIGCONT`, `SIGKILL` after a minute, Docker starts XWiki again, and xinit finds it healthy |
+| S-CONT-07 | 4 | the compose example | `xinit run` runs `xinit watch` at each interval, and records in its output; a run that fails does not end it; it stops with `SIGTERM`, and stops and starts without XWiki |
 
 ### Packaging and migration: `80-install.bats`
 | Id | Phase | Setup | Expected |

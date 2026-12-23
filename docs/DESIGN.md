@@ -252,7 +252,7 @@ lib/xinit/{core,layout,actions,report}.sh  lib/xinit/{profiles,checks,notify}/*.
 share/xinit/sql/{sanity-pg,sanity-my}.sql
 systemd/{xinit-watch@.service,xinit-watch@.timer,xinit-notify@.service,xinit-warmup@.service}
 etc/xinit.conf.example
-container/Dockerfile.sidecar  container/examples/{compose.yaml,k8s.yaml}
+container/Dockerfile  container/examples/{xwiki-health.Dockerfile,compose.yaml,k8s.yaml}
 tests/unit/*.bats  tests/integration/*.bats  tests/env/   tests/fixtures/
 docs/
 Makefile   (install with PREFIX/DESTDIR, lint, test)

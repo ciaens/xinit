@@ -9,6 +9,7 @@ credentials file for a webhook, it is also a request to that URL.
 |---|---|---|---|
 | `restart` | `xinit watch` | XWiki was restarted, or the restart failed | yes |
 | `flapping` | `xinit watch` | `MAX_RESTARTS` restarts did not help: no more restart until a healthy run | yes |
+| `failing` | `xinit watch` | in a container, XWiki has failed for `RESTART_AFTER` runs in a row, and xinit restarts nothing there unless told to: once, until a healthy run | yes |
 | `cannot-check` | `xinit watch` | the checks of `ACT_ON` could not tell for `RESTART_AFTER` runs in a row | yes |
 | `crash` | `xinit notify crash`, from the unit of XWiki | XWiki stopped without being asked to | yes, without thread dumps |
 | `maintenance` | `xinit watch` | a maintenance lasts | no |

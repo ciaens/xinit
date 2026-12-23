@@ -325,6 +325,17 @@ RESTART_CMD=myrestart --now wiki; touch $BATS_TEST_TMPDIR/ran \$(id)"
   [ "$(restarts)" = 0 ]
 }
 
+@test "watch: CONTAINER_RESTART changes nothing on a host" {
+  failing
+  conf <<<"RESTART_AFTER=1
+CONTAINER_RESTART=signal"
+  watch_at 0
+  [ "$(w action)" = restart ]
+  [ "$(w restart_ok)" = True ]
+  [ "$(restarts)" = 1 ]
+  [ -z "$(calls kill | grep -v -e '^-s QUIT ')" ]
+}
+
 @test "watch: a RESTART_CMD that is only spaces restarts nothing, and says so" {
   failing
   conf <<<'RESTART_AFTER=1

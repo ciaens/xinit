@@ -24,7 +24,7 @@
 # (`journalctl XINIT_EVENT=restart`). With MAIL set, it is also a mail, which curl sends to
 # MAIL_SMTP_URL: the periodic job may gain no privilege, and the sendmail of a mail server needs
 # one. With a credentials file for a webhook, it is also a request to that URL.
-# The events: restart, flapping, cannot-check, crash, maintenance, report.
+# The events: restart, flapping, failing, cannot-check, crash, maintenance, report.
 
 # Who gets the mails: addresses separated by spaces or commas. Empty: no mail.
 xinit_config_define MAIL ""
@@ -234,8 +234,12 @@ xinit_notify_oom() {
 # effort, as xinit_log_journal.
 xinit_notify_journal() {
   local event="$1" text priority=5 fields=()
-  command -v logger >/dev/null || return 0
   text="$(xinit_state_text "instance $XINIT_INSTANCE: notification ($event): $2" 2000)"
+  if xinit_journal_is_output; then
+    printf 'xinit: %s\n' "$text" >&2
+    return 0
+  fi
+  command -v logger >/dev/null || return 0
   case "$event" in maintenance | report) ;; *) priority=4 ;; esac
   fields=("MESSAGE=$text" "SYSLOG_IDENTIFIER=xinit" "PRIORITY=$priority"
     "XINIT_INSTANCE=$XINIT_INSTANCE" "XINIT_EVENT=$event")

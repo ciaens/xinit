@@ -31,6 +31,11 @@ XINIT_ACT_ERROR=""
 # The command that restarts XWiki, when it is not `systemctl restart <UNIT>`. It is split on
 # spaces and run as is, without a shell.
 xinit_config_define RESTART_CMD ""
+# In a container, what xinit does to restart XWiki when there is no RESTART_CMD: nothing (no),
+# or stop its JVM with a signal (signal), for what runs the container to start it again.
+xinit_config_define CONTAINER_RESTART no
+# How long a JVM may take to stop after SIGTERM, in seconds: then it gets SIGKILL.
+XINIT_ACT_STOP_PATIENCE=60
 
 # xinit_signal <signal name> <pid>: send a signal, with the kill command when there is one.
 xinit_signal() {
@@ -104,12 +109,62 @@ xinit_act_thread_dump_signal() {
   fi
 }
 
+# xinit_act_restart_config: check CONTAINER_RESTART. Returns 1 with the reason in
+# XINIT_ACT_ERROR.
+xinit_act_restart_config() {
+  case "${XINIT_CFG[CONTAINER_RESTART]-}" in
+    no | signal) return 0 ;;
+  esac
+  XINIT_ACT_ERROR="CONTAINER_RESTART is no or signal: ${XINIT_CFG[CONTAINER_RESTART]-}"
+  return 1
+}
+
+# xinit_act_can_restart: xinit has a way to restart XWiki. In a container it has none, unless
+# it was given one: starting a container is up to what runs it.
+xinit_act_can_restart() {
+  [ "${XINIT_LAYOUT[PROFILE]-}" = container ] || return 0
+  [ -n "${XINIT_CFG[RESTART_CMD]-}" ] || [ "${XINIT_CFG[CONTAINER_RESTART]-}" = signal ]
+}
+
+# _xinit_act_restart_signal: stop the JVM of XWiki with a signal. Its container ends with it,
+# and what runs the container starts it again: xinit does not. Returns 1 when the JVM is still
+# there, with the reason in XINIT_ACT_ERROR.
+_xinit_act_restart_signal() {
+  local pid="${XINIT_LAYOUT[JVM_PID]-}" waited=0
+  if [ -z "$pid" ]; then
+    XINIT_ACT_ERROR="there is no JVM to stop: starting XWiki is up to what runs its container"
+    return 1
+  fi
+  if ! xinit_signal TERM "$pid"; then
+    XINIT_ACT_ERROR="the JVM, process $pid, takes no signal from here: xinit has to be root, or the user of the JVM, where it sees its processes"
+    return 1
+  fi
+  # A stopped process takes SIGTERM once it continues only: systemd sends both too.
+  xinit_signal CONT "$pid" || true
+  while xinit_signal 0 "$pid"; do
+    if [ "$waited" -ge "$XINIT_ACT_STOP_PATIENCE" ]; then
+      xinit_signal KILL "$pid" || true
+      sleep 2
+      xinit_signal 0 "$pid" || return 0
+      # The first process of a PID namespace takes no SIGKILL from inside it.
+      XINIT_ACT_ERROR="the JVM, process $pid, did not stop in ${XINIT_ACT_STOP_PATIENCE}s after SIGTERM, and SIGKILL does not end it"
+      return 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  return 0
+}
+
 # xinit_act_restart: restart XWiki. A job that is not root asks root for it. Returns 1 when that
 # fails, with the reason in XINIT_ACT_ERROR.
 xinit_act_restart() {
   local cmd="${XINIT_CFG[RESTART_CMD]-}" unit="${XINIT_LAYOUT[UNIT]-}" argv=() rc=0
+  local container=false
   XINIT_ACT_ERROR=""
-  if ! _xinit_act_is_root; then
+  [ "${XINIT_LAYOUT[PROFILE]-}" != container ] || container=true
+  # In a container no unit acts for a user who is not root: what is done is done from here.
+  if ! _xinit_act_is_root && [ "$container" = false ]; then
     # The watch unit waits 15 minutes in all: the thread dump and this have to fit.
     _xinit_act_request restart 540
     return $?
@@ -130,6 +185,14 @@ xinit_act_restart() {
     [ "$rc" -eq 0 ] && return 0
     XINIT_ACT_ERROR="RESTART_CMD (${argv[0]}) failed with status $rc"
     return 1
+  fi
+  if [ "$container" = true ]; then
+    if [ "${XINIT_CFG[CONTAINER_RESTART]-}" != signal ]; then
+      XINIT_ACT_ERROR="in a container xinit restarts nothing, unless CONTAINER_RESTART is signal or RESTART_CMD is set"
+      return 1
+    fi
+    _xinit_act_restart_signal
+    return $?
   fi
   if [ -z "$unit" ]; then
     XINIT_ACT_ERROR="neither UNIT nor RESTART_CMD is known: nothing to restart XWiki with"

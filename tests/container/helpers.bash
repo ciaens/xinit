@@ -68,13 +68,12 @@ xc_cleanup() {
 xc_build_sidecar() {
   local tag="$1" args=() base context
   if [ -n "${XINIT_TEST_CA:-}" ]; then
-    base="xinit-test/debian-ca:$XC_PREFIX"
-    context="$BATS_FILE_TMPDIR/debian-ca"
+    base="xinit-test/alpine-ca:$XC_PREFIX"
+    context="$BATS_FILE_TMPDIR/alpine-ca"
     mkdir -p "$context"
     cp -- "$XINIT_TEST_CA" "$context/ca.crt"
-    printf '%s\n' 'FROM debian:13-slim' 'COPY ca.crt /etc/ssl/xinit-test-ca.crt' \
-      'RUN echo "Acquire::https::CaInfo \"/etc/ssl/xinit-test-ca.crt\";" >/etc/apt/apt.conf.d/99xinit-test \' \
-      ' && sed -i "s|http://deb.debian.org|https://deb.debian.org|" /etc/apt/sources.list.d/debian.sources' \
+    printf '%s\n' 'FROM alpine:3.22' 'COPY ca.crt /tmp/ca.crt' \
+      'RUN cat /tmp/ca.crt >>/etc/ssl/certs/ca-certificates.crt && rm /tmp/ca.crt' \
       >"$context/Dockerfile"
     docker build -q -t "$base" "$context" >/dev/null
     args=(--network host --build-arg "BASE_IMAGE=$base" --build-arg HTTPS_PROXY --build-arg https_proxy)

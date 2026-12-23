@@ -45,9 +45,18 @@ xinit_die() {
   exit "${2:-$XINIT_EXIT_UNKNOWN}"
 }
 
+# xinit_journal_is_output: there is no system log to write in: what xinit would record there
+# goes to its error output. `xinit run` asks for it (XINIT_JOURNAL=stderr), since the output of
+# a container is its log.
+xinit_journal_is_output() { [ "${XINIT_JOURNAL-}" = stderr ]; }
+
 # xinit_log_journal <message...>: record in the system log what xinit changed, for this instance.
 # Best effort: without logger, or without a system log, the change still happens.
 xinit_log_journal() {
+  if xinit_journal_is_output; then
+    printf 'xinit: %s\n' "$(xinit_state_text "instance $XINIT_INSTANCE: $*" 2000)" >&2
+    return 0
+  fi
   command -v logger >/dev/null || return 0
   logger -t xinit -- "instance $XINIT_INSTANCE: $*" 2>/dev/null || true
 }

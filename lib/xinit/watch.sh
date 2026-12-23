@@ -227,6 +227,14 @@ _xinit_watch_decide() {
   elif [ "$failures" -lt "$after" ]; then
     XINIT_WATCH[REASON]=counting
     XINIT_WATCH[MESSAGE]="${XINIT_WATCH[FAILED]} failed: run $failures of $after before a restart"
+  elif ! xinit_act_can_restart; then
+    # Said once, until a healthy run: ESCALATED remembers it, as for restarts that did not help.
+    XINIT_WATCH[REASON]=no-restart
+    XINIT_WATCH[MESSAGE]="${XINIT_WATCH[FAILED]} failed in $failures runs in a row: xinit restarts nothing in a container unless told to (CONTAINER_RESTART)"
+    if [ "${XINIT_WATCH_STATE[ESCALATED]}" -eq 0 ]; then
+      XINIT_WATCH_STATE[ESCALATED]="$now"
+      XINIT_WATCH[FAILING]=1
+    fi
   elif [ "${XINIT_WATCH_STATE[ESCALATED]}" -gt 0 ]; then
     XINIT_WATCH[REASON]=flapping
     XINIT_WATCH[MESSAGE]="${XINIT_WATCH[FAILED]} failed: restarts did not help, waiting for someone"
@@ -251,7 +259,7 @@ _xinit_watch_decide() {
   fi
 }
 
-# _xinit_watch_notify <restart|flapping|cannot-check>: build a report, notify, and for a restart
+# _xinit_watch_notify <restart|flapping|failing|cannot-check>: build a report, notify, and for a restart
 # do it. Returns 3 when a restart failed. A report, a mail or a webhook that fails stops nothing.
 _xinit_watch_notify() {
   local event="$1" message="${XINIT_WATCH[MESSAGE]}" rc=0
@@ -298,6 +306,8 @@ _xinit_watch_notify() {
     fi
   elif [ "$event" = flapping ]; then
     XINIT_NOTIFY[TITLE]="XWiki still fails after restarts"
+  elif [ "$event" = failing ]; then
+    XINIT_NOTIFY[TITLE]="XWiki fails"
   fi
   xinit_notify_deliver "$event" "$message" || true
   XINIT_WATCH[MAIL]="${XINIT_NOTIFY[MAIL]}"
@@ -405,6 +415,7 @@ xinit_cmd_watch() {
   xinit_report_config || xinit_die "${XINIT_REPORT[ERROR]}"
   xinit_notify_config || xinit_die "${XINIT_NOTIFY[ERROR]}"
   xinit_metrics_config || xinit_die "${XINIT_METRICS[ERROR]}"
+  xinit_act_restart_config || xinit_die "$XINIT_ACT_ERROR"
   for name in ${XINIT_CFG[ACT_ON]//,/ }; do
     acting+=("$name")
   done
@@ -446,6 +457,8 @@ xinit_cmd_watch() {
   if ! xinit_checks_run "${names[@]}"; then
     XINIT_WATCH[REASON]=no-installation
     XINIT_WATCH[MESSAGE]="there is no XWiki installation to watch"
+    # Under xinit run nobody reads what this prints: the log says why the run failed.
+    ! xinit_journal_is_output || xinit_log_journal "${XINIT_WATCH[MESSAGE]}"
     _xinit_watch_print "$format"
     return "$XINIT_EXIT_UNKNOWN"
   fi
@@ -472,6 +485,8 @@ xinit_cmd_watch() {
     event=restart
   elif [ -n "${XINIT_WATCH[ESCALATE]-}" ]; then
     event=flapping
+  elif [ -n "${XINIT_WATCH[FAILING]-}" ]; then
+    event=failing
   elif [ -n "${XINIT_WATCH[BLIND]-}" ]; then
     event=cannot-check
   fi
