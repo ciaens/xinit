@@ -94,8 +94,10 @@ _xinit_act_request() {
 _xinit_act_is_root() { [ "$(id -u)" = 0 ]; }
 
 # xinit_act_thread_dump_signal: ask the JVM for a thread dump, which it writes to its output.
+# In a container no unit acts for a user who is not root: the signal is sent, and reaches the
+# JVM of the same user.
 xinit_act_thread_dump_signal() {
-  if _xinit_act_is_root; then
+  if _xinit_act_is_root || [ "${XINIT_LAYOUT[PROFILE]-}" = container ]; then
     xinit_signal QUIT "${XINIT_LAYOUT[JVM_PID]-}"
   else
     _xinit_act_request thread-dump 30
@@ -139,25 +141,154 @@ xinit_act_restart() {
   return 1
 }
 
+# How long a tool may take to give one thread dump, in seconds: a frozen JVM never answers.
+XINIT_THREAD_DUMP_PATIENCE=15
+# The tools that can ask the JVM for a thread dump, for _xinit_thread_dump_tools.
+XINIT_THREAD_DUMP_TOOLS=()
+
+# _xinit_thread_dump_tools <pid>: put in XINIT_THREAD_DUMP_TOOLS the tools that print a thread
+# dump of the JVM themselves, and that this user can use on it: jattach, which root can use on
+# the JVM of any user, then jcmd, which only the user of the JVM can use.
+_xinit_thread_dump_tools() {
+  local me owner
+  XINIT_THREAD_DUMP_TOOLS=()
+  me="$(id -u 2>/dev/null)" || return 0
+  owner="$(stat -c '%u' -- "${XINIT_ROOT:-}/proc/$1" 2>/dev/null)" || owner=""
+  if command -v jattach >/dev/null 2>&1 && { [ "$me" = 0 ] || [ "$me" = "$owner" ]; }; then
+    XINIT_THREAD_DUMP_TOOLS+=(jattach)
+  fi
+  if command -v jcmd >/dev/null 2>&1 && [ "$me" = "$owner" ]; then
+    XINIT_THREAD_DUMP_TOOLS+=(jcmd)
+  fi
+  return 0
+}
+
+# _xinit_thread_dump_ask <tool> <pid>: print one thread dump of the JVM. Returns 1 when the tool
+# gave none.
+_xinit_thread_dump_ask() {
+  local out=""
+  case "$1" in
+    jattach) out="$(timeout "$XINIT_THREAD_DUMP_PATIENCE" jattach "$2" threaddump 2>/dev/null)" || return 1 ;;
+    jcmd) out="$(timeout "$XINIT_THREAD_DUMP_PATIENCE" jcmd "$2" Thread.print 2>/dev/null)" || return 1 ;;
+    *) return 1 ;;
+  esac
+  [[ $'\n'"$out" == *$'\n'"Full thread dump "* ]] || return 1
+  printf '%s\n' "$out"
+}
+
+# _xinit_thread_dumps_tool <count> <seconds between two> <pid>: take the thread dumps with the
+# first tool of XINIT_THREAD_DUMP_TOOLS that gives one. Returns 1 when none does.
+_xinit_thread_dumps_tool() {
+  local count="$1" interval="$2" pid="$3" tool="" candidate out text="" got=0
+  while [ "$got" -lt "$count" ]; do
+    [ "$got" -eq 0 ] || sleep "$interval"
+    out=""
+    if [ -n "$tool" ]; then
+      out="$(_xinit_thread_dump_ask "$tool" "$pid")" || out=""
+    else
+      for candidate in "${XINIT_THREAD_DUMP_TOOLS[@]}"; do
+        if out="$(_xinit_thread_dump_ask "$candidate" "$pid")"; then
+          tool="$candidate"
+          break
+        fi
+        out=""
+      done
+    fi
+    [ -n "$out" ] || break
+    text+="$out"$'\n'
+    got=$((got + 1))
+  done
+  [ "$got" -gt 0 ] || return 1
+  # What a tool says of itself is not a part of a dump.
+  XINIT_THREAD_DUMPS_TEXT="$(printf '%s' "$text" | grep -v -x -e 'Connected to remote JVM' \
+    -e 'JVM response code = 0' -e '[0-9][0-9]*:')" || XINIT_THREAD_DUMPS_TEXT="$text"
+  XINIT_THREAD_DUMPS_COUNT="$got"
+  return 0
+}
+
+# _xinit_thread_dumps_blind <count> <seconds between two>: ask the JVM with a signal for dumps
+# that cannot be read: the JVM of a container writes them to the output of the container.
+# Always returns 1, with what was done in XINIT_ACT_ERROR.
+_xinit_thread_dumps_blind() {
+  local count="$1" interval="$2" sent=0
+  while [ "$sent" -lt "$count" ]; do
+    [ "$sent" -eq 0 ] || sleep "$interval"
+    xinit_act_thread_dump_signal || break
+    sent=$((sent + 1))
+  done
+  if [ "$sent" -eq 0 ]; then
+    XINIT_ACT_ERROR="the JVM could not be sent a signal${XINIT_ACT_ERROR:+: $XINIT_ACT_ERROR}"
+  else
+    XINIT_ACT_ERROR="the JVM was asked $sent times with a signal, and wrote its thread dumps to the output of its container, which xinit cannot read (see 'docker logs' or 'kubectl logs'). With jattach beside xinit, they are in the report"
+  fi
+  return 1
+}
+
+# _xinit_jvm_output <LOG_SOURCE> <mark>: put in XINIT_JOURNAL_OUTPUT what the JVM wrote since
+# the mark: a time for the journal, a size for a file. Returns 1 when that cannot be read, with
+# the reason in XINIT_ACT_ERROR.
+_xinit_jvm_output() {
+  local file
+  case "$1" in
+    journal:*)
+      _xinit_journal -u "${1#journal:}" --since "@$2" && return 0
+      XINIT_ACT_ERROR="the journal cannot be read: $XINIT_JOURNAL_ERROR"
+      ;;
+    *)
+      file="${XINIT_ROOT:-}$XINIT_INSTALL_PREFIX${1#file:}"
+      XINIT_JOURNAL_OUTPUT="$(xinit_logfile_tail "$file" -c "+$(($2 + 1))")" && return 0
+      XINIT_ACT_ERROR="the log file ${1#file:} cannot be read"
+      ;;
+  esac
+  return 1
+}
+
 # xinit_thread_dumps <count> <seconds between two>: ask the JVM for thread dumps, and read them
-# into XINIT_THREAD_DUMPS_TEXT, with their number in XINIT_THREAD_DUMPS_COUNT. The JVM of the
-# packages has no jcmd: it is asked with a signal, and answers in the journal. Returns 1 when
+# into XINIT_THREAD_DUMPS_TEXT, with their number in XINIT_THREAD_DUMPS_COUNT. Returns 1 when
 # there is no dump, with the reason in XINIT_ACT_ERROR.
+#
+# jattach or jcmd give the dumps themselves, when one is installed and may ask this JVM. The
+# JVM of the packages has neither: it is asked with a signal, and answers in its output, which
+# is read from the journal or from the log file. In a container that output is out of reach.
 xinit_thread_dumps() {
-  local count="$1" interval="$2" source="${XINIT_LAYOUT[LOG_SOURCE]-}" since try shown got=0
+  local count="$1" interval="$2" source="${XINIT_LAYOUT[LOG_SOURCE]-}" mark try shown got=0
+  local pid="${XINIT_LAYOUT[JVM_PID]-}" where
   XINIT_THREAD_DUMPS_TEXT=""
   XINIT_THREAD_DUMPS_COUNT=0
   XINIT_ACT_ERROR=""
-  if [ -z "${XINIT_LAYOUT[JVM_PID]-}" ]; then
+  if [ -z "$pid" ]; then
     XINIT_ACT_ERROR="no JVM is running"
     return 1
   fi
-  if [[ "$source" != journal:* ]]; then
-    XINIT_ACT_ERROR="the JVM's output is only read from the systemd journal"
+  _xinit_thread_dump_tools "$pid"
+  if [ "${#XINIT_THREAD_DUMP_TOOLS[@]}" -gt 0 ] &&
+    _xinit_thread_dumps_tool "$count" "$interval" "$pid"; then
+    return 0
+  fi
+  if [ "${XINIT_LAYOUT[PROFILE]-}" = container ]; then
+    _xinit_thread_dumps_blind "$count" "$interval"
     return 1
   fi
-  # The real time, also in a test that sets the clock: the journal has no other.
-  since="$EPOCHSECONDS"
+  case "$source" in
+    journal:*)
+      where=""
+      # The real time, also in a test that sets the clock: the journal has no other.
+      mark="$EPOCHSECONDS"
+      ;;
+    file:/*)
+      where=" in ${source#file:}"
+      # What the file holds already is not an answer.
+      mark="$(stat -c '%s' -- "${XINIT_ROOT:-}$XINIT_INSTALL_PREFIX${source#file:}" 2>/dev/null)" || mark=""
+      if [[ ! "$mark" =~ ^[0-9]+$ ]]; then
+        XINIT_ACT_ERROR="the log file ${source#file:} cannot be read"
+        return 1
+      fi
+      ;;
+    *)
+      XINIT_ACT_ERROR="the JVM's output is read from the systemd journal or from a log file, and LOG_SOURCE names none"
+      return 1
+      ;;
+  esac
   while [ "$got" -lt "$count" ]; do
     [ "$got" -eq 0 ] || sleep "$interval"
     if ! xinit_act_thread_dump_signal; then
@@ -169,15 +300,12 @@ xinit_thread_dumps() {
     shown=0
     for try in 1 2 3 4 5 6 7 8 9 10; do
       sleep 1
-      if ! _xinit_journal -u "${source#journal:}" --since "@$since"; then
-        XINIT_ACT_ERROR="the journal cannot be read: $XINIT_JOURNAL_ERROR"
-        return 1
-      fi
+      _xinit_jvm_output "$source" "$mark" || return 1
       shown="$(printf '%s\n' "$XINIT_JOURNAL_OUTPUT" | grep -c '^Full thread dump ')" || shown=0
       [ "$shown" -le "$got" ] || break
     done
     if [ "$shown" -le "$got" ]; then
-      XINIT_ACT_ERROR="the JVM wrote no thread dump"
+      XINIT_ACT_ERROR="the JVM wrote no thread dump$where"
       break
     fi
     got=$((got + 1))
@@ -185,10 +313,7 @@ xinit_thread_dumps() {
   [ "$got" -gt 0 ] || return 1
   # The last one shows: leave it one more second to end.
   sleep 1
-  if ! _xinit_journal -u "${source#journal:}" --since "@$since"; then
-    XINIT_ACT_ERROR="the journal cannot be read: $XINIT_JOURNAL_ERROR"
-    return 1
-  fi
+  _xinit_jvm_output "$source" "$mark" || return 1
   XINIT_THREAD_DUMPS_TEXT="$XINIT_JOURNAL_OUTPUT"
   XINIT_THREAD_DUMPS_COUNT="$got"
   XINIT_ACT_ERROR=""

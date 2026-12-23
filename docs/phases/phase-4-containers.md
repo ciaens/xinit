@@ -93,12 +93,26 @@ As [../containers.md](../containers.md) describes, with the example image
 - **The container tests are a suite of their own** (`tests/container/`, `--suite container`):
   they run on the host with Docker, against the official image.
 
-### 4.3 Thread dumps and the report
+### 4.3 Thread dumps and the report (done)
 
-### 4.4 `xinit run`, the sidecar image and the compose example
-- Sidecar image: Debian slim with bash, curl, `ps`, the clients of the databases and `jattach`.
-  Its size is a target to track.
+As [../reporting.md](../reporting.md) and [../containers.md](../containers.md) describe. Found
+while coding:
+- **`jattach` hangs on a frozen JVM**: it has 15 seconds, then the signal is tried.
+- **The tools are tried before the signal everywhere**, also on a host: root with `jattach`
+  installed gets its dumps without the journal. The periodic job of a host is not root and not
+  the user of the JVM: it goes on with the signal.
+- **A log file serves a host too**: the thread dumps of a JVM whose output goes to a file, as
+  `catalina.out`, are read from it.
+- **Root reads a log file as the owner of its directory** when that is another user.
+- **The sockets of a sidecar are its own**, not those of XWiki: the section is left out unless
+  the two share their network.
+- **The image of xinit came with this step**, since the tests of the thread dumps need it:
+  323 MB, of which the clients of the databases are the most.
+
+### 4.4 `xinit run` and the compose example
+- `xinit run` in the image of xinit, and the restart on request.
 - `container/examples/compose.yaml`: xwiki, postgres and the sidecar.
+- The size of the image of xinit is a target to track.
 
 ### 4.5 The Kubernetes example
 - `container/examples/k8s.yaml`: the probes and the sidecar.

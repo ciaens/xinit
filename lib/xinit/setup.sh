@@ -224,12 +224,7 @@ _xinit_setup_jvm_options() {
 
 # _xinit_setup_root_dir <path>: a directory that root alone can write in: the only kind where
 # root makes or removes a link.
-_xinit_setup_root_dir() {
-  local info
-  [ -d "$1" ] || return 1
-  info="$(stat -L -c '%u %a' -- "$1" 2>/dev/null)" || return 1
-  [[ "$info" =~ ^0\ [0-7]?[0-7][0145][0145]$ ]]
-}
+_xinit_setup_root_dir() { xinit_dir_is_roots "$1"; }
 
 # _xinit_setup_metrics_target: print the file the job writes its metrics in.
 _xinit_setup_metrics_target() {

@@ -4,8 +4,9 @@ XWiki in a container has no systemd: what runs the container starts it again. xi
 whether XWiki is healthy, and that runtime acts. How xinit finds XWiki there is in
 [checks.md](checks.md#in-a-container).
 
-What exists is the health check of the container of XWiki. The sidecar, its image and the
-examples for compose and Kubernetes are not written yet.
+What exists: the health check of the container of XWiki, and the report, from that container
+or from another one. Running xinit every minute in a sidecar, and the examples for compose and
+Kubernetes, are not written yet.
 
 ## The health check
 
@@ -65,3 +66,50 @@ docker build -f container/examples/xwiki-health.Dockerfile -t xwiki-health .
 Verified with the official image `xwiki:lts-postgres-tomcat` (XWiki 17.10.16): the container is
 `healthy` from its first check while XWiki starts, `unhealthy` after three checks on a JVM
 stopped with `docker kill -s STOP`, and `healthy` again once it runs.
+
+## The report
+
+`xinit report` ([reporting.md](reporting.md)) works in a container. What it holds depends on
+where xinit runs:
+
+| Section | In the container of XWiki | In a sidecar that shares its PID namespace |
+|---|---|---|
+| the checks, the JVM, the log of XWiki | yes | yes |
+| thread dumps | when `jattach` or a JDK is added to the image; else the JVM is asked with a signal, and the dumps are in the output of the container | yes, with `jattach` |
+| disk | yes | yes, with the permanent directory of XWiki read through its JVM |
+| sockets | when `ss` is added to the image | only when the two containers share their network, as in a pod |
+| database | when a client of the database and a credentials file are added | with a credentials file |
+
+### The image of xinit
+
+[`container/Dockerfile`](../container/Dockerfile) is xinit in an image of its own, for a
+sidecar: Debian with `curl`, `ps`, `jattach` and the clients of PostgreSQL and MariaDB.
+
+```bash
+docker build -f container/Dockerfile -t xinit .
+```
+
+- **XWiki joins the PID namespace of the sidecar**, not the other way: a container that joins
+  the namespace of XWiki is killed each time XWiki stops. The sidecar needs a first process that
+  stays, as `docker run --init` gives.
+- **The sidecar runs as the user of the JVM**, root with the official image: the kernel then
+  lets it read the files of XWiki through `/proc/<pid>/root`, and `jattach` ask the JVM. It
+  needs no added capability.
+- **Its one setting is the URL of XWiki**, `XINIT_BASE_URL`: `localhost` is not XWiki there.
+- A thread dump taken with `jattach` makes the JVM open a socket in its own `/tmp`.
+
+```bash
+docker run -d --name xinit --init --network wiki -e XINIT_BASE_URL=http://xwiki:8080 \
+  --entrypoint sleep xinit infinity
+```
+
+```bash
+docker run -d --name xwiki --network wiki --pid container:xinit -e DB_HOST=db ... xwiki:lts-postgres-tomcat
+```
+
+```bash
+docker exec xinit xinit report --output /tmp/report.tar.gz
+```
+
+Verified with the official image `xwiki:lts-postgres-tomcat`: the report of the sidecar holds
+three thread dumps and the log of XWiki, and the JVM got no signal.

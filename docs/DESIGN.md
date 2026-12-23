@@ -173,9 +173,9 @@ unit's start.
 builds one before a restart. It contains:
 - the layout, and the configuration of xinit;
 - the check results;
-- thread dumps, 3 times, 5 s apart, with `kill -3` and the journal (`jcmd` is not used: the
-  packages bring a JRE);
-- the last lines of the journal;
+- thread dumps, 3 times, 5 s apart: with `jattach` or `jcmd` when one is installed and may ask
+  the JVM, else with `kill -3` and the journal or the log file (the packages bring a JRE);
+- the last lines of the journal, or of the log file;
 - the sockets (`ss -tan`), counted per port;
 - the activity of the database (`pg_stat_activity` / `SHOW FULL PROCESSLIST`), with the query
   text optional;

@@ -29,7 +29,8 @@ What exists: `xinit layout` and `xinit check` (Phase 1), which only read, `xinit
 `notify`, `warmup`), `xinit report` with the notifications by mail and to a webhook, and the
 metrics for Prometheus (Phase 3). Phase 4 (containers) is in progress: the profile `container`,
 `LOG_SOURCE=file:` and `xinit check --health` exist, with the example image
-`container/examples/xwiki-health.Dockerfile`.
+`container/examples/xwiki-health.Dockerfile`; `xinit report` works in a container, and
+`container/Dockerfile` is the image of xinit for a sidecar.
 
 Load the XWiki plugin from https://github.com/xwiki/xwiki-dev-llm (clone it, then
 `claude plugin marketplace add <clone>` and `claude plugin install xwiki@xwiki-dev-llm`). It holds
@@ -83,6 +84,8 @@ tests/fixtures/collect.sh                       # rebuild tests/fixtures/ from t
   - A configuration key `KEY` is set in the environment as `XINIT_KEY`, so no shell variable of
     xinit may have that name.
   - A function called as `$(…)` runs in a subshell: a variable it sets is lost.
+  - A log file is read with `xinit_logfile_tail`: as root, in the directory of another user,
+    it reads as that user.
   - Root never writes in a directory that belongs to another user: a command that has to write
     there runs again as that user (`xinit_state_become_owner`). A state file is written with
     `xinit_state_write` and read with `xinit_state_read`, never sourced.
@@ -188,6 +191,16 @@ These are verified on XWiki 18.9.0 / 17.10 with the Debian packages. The details
 - A container that joins the PID namespace of another is killed when that other one stops. The
   first process of a namespace gets no `SIGKILL` nor `SIGSTOP` from inside it.
 - Docker and compose restart nothing when a container is unhealthy.
+- `jattach <pid> threaddump` prints two lines of its own before the dump, and waits for ever on
+  a JVM stopped with `kill -STOP`. `jcmd <pid> Thread.print` prints `<pid>:` first.
+- A unit test never asks a real JVM: `jattach` and `jcmd` are fakes that fail, unless a test
+  replaces them. A machine with a JDK has a real `jcmd` on its `PATH`.
+- `/proc/<pid>/ns/net` tells whether two processes share their network: a container beside
+  XWiki sees its own sockets with `ss`, not those of XWiki.
+- A process inside a container of this session cannot reach the proxy (it listens on the
+  loopback of the host): an image build that installs packages needs `--network host`, and a
+  base image that trusts `/root/.ccr/ca-bundle.crt` (`xc_build_sidecar`). The proxy refuses
+  plain HTTP.
 - The entry point of the official image is a script that ends in the JVM: for its first
   seconds the first process of the container is not `java` yet. The official image, not
   provisioned, answers the wizard (302) less than a minute after its start.

@@ -42,6 +42,11 @@ every_docker_check_passed() {
   [ -z "${codes//[0 ]/}" ] || { echo "exit codes of the health checks: $codes"; return 1; }
 }
 
+# dumps_in_output: print how many thread dumps the JVM wrote to the output of its container.
+dumps_in_output() { docker logs "$XC_XWIKI" 2>&1 | grep -c '^Full thread dump ' || true; }
+# dumps_in_output_are <number>
+dumps_in_output_are() { [ "$(dumps_in_output)" -eq "$1" ]; }
+
 # The first test: it follows XWiki from its start.
 @test "S-CONT-05 a starting XWiki is never unhealthy" {
   local seen="" reason end=$(($(date +%s) + 300))
@@ -94,6 +99,24 @@ every_docker_check_passed() {
   docker_health_is "$XC_XWIKI" healthy
   run in_xwiki sh -c 'ls -d /var/lib/xinit /run/xinit 2>/dev/null; find /tmp /usr/local/xwiki/data -newer /tmp/before -name "*xinit*"'
   [ -z "$output" ]
+}
+
+@test "S-CONT-01 a report made in the container holds the log, and says where the thread dumps are" {
+  local before
+  before="$(dumps_in_output)"
+  run --separate-stderr in_xwiki xinit report --output /tmp/report.tar.gz --format json
+  [ "$status" -eq 0 ]
+  [ "$(json "d['sections']['log']")" = ok ]
+  # The image has no tool to ask the JVM: it got a signal, and answered in the output of the
+  # container, where xinit cannot read.
+  [ "$(json "d['thread_dumps']")" = 0 ]
+  [[ "$(json "d['sections']['threads']")" == "skipped: the JVM was asked 3 times with a signal"* ]]
+  wait_for 20 dumps_in_output_are "$((before + 3))"
+  unpack_report "$XC_XWIKI" /tmp/report.tar.gz
+  grep -q "^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9] " "$R/log.txt"
+  [ -s "$R/jvm.txt" ]
+  [ ! -e "$R/threads" ]
+  in_xwiki rm -f /tmp/report.tar.gz
 }
 
 @test "S-CONT-02 a frozen JVM is unhealthy within the timeout, and Docker restarts nothing" {

@@ -296,19 +296,33 @@ _xinit_report_jvm() {
   _xinit_report_section jvm ok
 }
 
-# _xinit_report_journal <directory>: the end of the log of XWiki.
+# _xinit_report_journal <directory>: the end of the log of XWiki: of the journal of its unit in
+# journal.txt, or of its log file in log.txt.
 _xinit_report_journal() {
-  local dir="$1" source="${XINIT_LAYOUT[LOG_SOURCE]-}"
-  if [[ "$source" != journal:* ]]; then
-    _xinit_report_section journal "skipped: the log is only read from the systemd journal"
-    return 0
-  fi
-  if ! _xinit_journal -u "${source#journal:}" -o short-iso -n "${XINIT_REPORT[LINES]}"; then
-    _xinit_report_section journal "skipped: the journal cannot be read: $XINIT_JOURNAL_ERROR"
-    return 0
-  fi
-  printf '%s\n' "$XINIT_JOURNAL_OUTPUT" >"$dir/journal.txt"
-  _xinit_report_section journal ok
+  local dir="$1" source="${XINIT_LAYOUT[LOG_SOURCE]-}" file
+  case "$source" in
+    journal:*)
+      if ! _xinit_journal -u "${source#journal:}" -o short-iso -n "${XINIT_REPORT[LINES]}"; then
+        _xinit_report_section journal "skipped: the journal cannot be read: $XINIT_JOURNAL_ERROR"
+        return 0
+      fi
+      printf '%s\n' "$XINIT_JOURNAL_OUTPUT" >"$dir/journal.txt"
+      _xinit_report_section journal ok
+      ;;
+    file:/*)
+      file="${XINIT_ROOT:-}$XINIT_INSTALL_PREFIX${source#file:}"
+      if ! xinit_logfile_tail "$file" -n "${XINIT_REPORT[LINES]}" >"$dir/log.txt"; then
+        rm -f -- "$dir/log.txt"
+        _xinit_report_section log "skipped: the log file ${source#file:} cannot be read"
+        return 0
+      fi
+      _xinit_report_section log ok
+      ;;
+    *)
+      _xinit_report_section log \
+        "skipped: the log is read from the systemd journal or from a log file, and LOG_SOURCE names none"
+      ;;
+  esac
 }
 
 # _xinit_report_url_port <URL>: print the port of a URL: the one it names, else the one of its
@@ -329,7 +343,18 @@ _xinit_report_url_port() {
 # XINIT_REPORT[SOCKETS], lines for the summary.
 _xinit_report_sockets() {
   local dir="$1" raw counted http_port db_port="${XINIT_LAYOUT[DB_PORT]-}" line
+  local proc="${XINIT_ROOT:-}/proc" pid="${XINIT_LAYOUT[JVM_PID]-}" here="" there=""
   XINIT_REPORT[SOCKETS]=""
+  # From another container, the sockets seen here are not those of XWiki, unless the two share
+  # their network, as the containers of a pod do.
+  if [ -n "$pid" ]; then
+    here="$(readlink -- "$proc/self/ns/net" 2>/dev/null)" || here=""
+    there="$(readlink -- "$proc/$pid/ns/net" 2>/dev/null)" || there=""
+  fi
+  if [ -n "$here" ] && [ -n "$there" ] && [ "$here" != "$there" ]; then
+    _xinit_report_section sockets "skipped: the JVM is in another network namespace: the sockets seen from here are not its own"
+    return 0
+  fi
   if ! command -v ss >/dev/null 2>&1; then
     _xinit_report_section sockets "skipped: ss (iproute2) is not installed"
     return 0
@@ -457,13 +482,21 @@ _xinit_report_database() {
   _xinit_report_section database ok
 }
 
-# _xinit_report_disk <directory>: the space and the inodes of the file systems.
+# _xinit_report_disk <directory>: the space and the inodes of the file systems. From another
+# container, also those of the permanent directory of XWiki, which is not mounted here.
 _xinit_report_disk() {
-  local dir="$1"
+  local dir="$1" permdir="${XINIT_LAYOUT[PERMDIR]-}" path
   if ! { df -P -k && echo && df -P -i; } >"$dir/disk.txt" 2>/dev/null; then
     rm -f -- "$dir/disk.txt"
     _xinit_report_section disk "skipped: df failed"
     return 0
+  fi
+  if [ -n "$XINIT_INSTALL_PREFIX" ] && [ -n "$permdir" ]; then
+    path="${XINIT_ROOT:-}$XINIT_INSTALL_PREFIX$permdir"
+    {
+      printf '\nThe permanent directory of XWiki, %s, in its container:\n' "$permdir"
+      df -P -k -- "$path" && echo && df -P -i -- "$path"
+    } >>"$dir/disk.txt" 2>/dev/null || true
   fi
   _xinit_report_section disk ok
 }

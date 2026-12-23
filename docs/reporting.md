@@ -75,11 +75,12 @@ One directory, `xinit-report-<instance>-<time>/`:
 | `checks.json` | `checks` | the results of the checks, as `xinit check --format json` |
 | `system.txt` | `system` | the load and the memory of the host |
 | `jvm.txt` | `jvm` | the JVM: its command line, its memory and thread count, its limits |
-| `sockets.txt` | `sockets` | the TCP sockets (`ss`), counted by port and state |
+| `sockets.txt` | `sockets` | the TCP sockets (`ss`), counted by port and state. Left out when the JVM is in another network namespace than xinit: another container that does not share its network |
 | `database.txt` | `database` | the sessions of the database, and its size |
-| `disk.txt` | `disk` | the space and the inodes of the file systems (`df`) |
+| `disk.txt` | `disk` | the space and the inodes of the file systems (`df`). From another container, also those of the permanent directory of XWiki |
 | `dns.txt` | `dns` | only when a check failed on `dns`: what the resolver answers for the host |
-| `journal.txt` | `journal` | the last lines of the log of XWiki |
+| `journal.txt` | `journal` | the last lines of the log of XWiki, when it is the journal of its unit |
+| `log.txt` | `log` | the last lines of the log of XWiki, when it is a file (`LOG_SOURCE=file:/path`) |
 | `threads/dump-N.txt` | `threads` | the thread dumps |
 
 - A section that cannot be filled is left out, and the summary says why: no JVM, no credentials
@@ -89,16 +90,35 @@ One directory, `xinit-report-<instance>-<time>/`:
 - The database is asked with the credentials file of the `db` check ([checks.md](checks.md)).
   Without `REPORT_DB_QUERIES=yes`, the text of the queries is not asked for: it may hold data of
   the wiki.
-- The log is read from the systemd journal only.
+- The log is read from the systemd journal, or from a file with `LOG_SOURCE=file:/path`:
+  `REPORT_JOURNAL_LINES` lines of either.
+- **A log file in the directory of another user**: root reads it as the owner of that
+  directory, and does not read one in a directory of root that others can write in. The file
+  has to be a file, not a link.
 
 ## Thread dumps
 
-- The JVM is asked with `kill -3`, and its answer is read from the journal: the Debian packages
-  bring a JRE, without `jcmd`.
+There are two ways to get them, tried in this order:
+
+1. **A tool that prints them**: `jattach`, then `jcmd`, when one is installed.
+   - `jattach` is used by root, or by the user of the JVM. It is a small package of Debian and
+     Ubuntu, and the image of xinit has it.
+   - `jcmd` is used by the user of the JVM only. It comes with a JDK: the Debian packages and
+     the official image of XWiki bring a JRE, without it.
+   - A tool has 15 seconds to answer. When none gives a dump, the signal is tried.
+2. **A signal**, `kill -3`: the JVM writes the dumps to its output, where xinit reads them.
+   - **In the journal**, when the log of XWiki is the journal of its unit.
+   - **In the log file**, when `LOG_SOURCE` names one that the output of the JVM goes to, as
+     `catalina.out` does. Only what is written after the signal counts.
+   - **In a container they cannot be read**: the JVM writes them to the output of its
+     container. xinit sends the three signals all the same, and the report says that the dumps
+     are in `docker logs` or `kubectl logs`.
+
 - A JVM that writes no dump within 10 seconds is not asked again. A JVM that is stopped or frozen
   gives none.
-- A user who is not root asks root for each signal, through the unit `xinit setup` installs
-  ([acting.md](acting.md)).
+- On a host, a user who is not root asks root for each signal, through the unit `xinit setup`
+  installs ([acting.md](acting.md)). The periodic job is such a user, so it uses the signal:
+  the tools are for root, or for a container.
 
 The summary says what the dumps show:
 - how many threads, and how many in each state;

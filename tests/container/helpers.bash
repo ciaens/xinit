@@ -60,6 +60,28 @@ xc_cleanup() {
   done
 }
 
+# xc_build_sidecar <tag>: build the image of xinit, container/Dockerfile.
+#
+# Behind a proxy that intercepts HTTPS (XINIT_TEST_CA, see docs/test-env.md), the packages come
+# through it: the build uses the network of the host, where the proxy listens, and a base image
+# that trusts its certificate.
+xc_build_sidecar() {
+  local tag="$1" args=() base context
+  if [ -n "${XINIT_TEST_CA:-}" ]; then
+    base="xinit-test/debian-ca:$XC_PREFIX"
+    context="$BATS_FILE_TMPDIR/debian-ca"
+    mkdir -p "$context"
+    cp -- "$XINIT_TEST_CA" "$context/ca.crt"
+    printf '%s\n' 'FROM debian:13-slim' 'COPY ca.crt /etc/ssl/xinit-test-ca.crt' \
+      'RUN echo "Acquire::https::CaInfo \"/etc/ssl/xinit-test-ca.crt\";" >/etc/apt/apt.conf.d/99xinit-test \' \
+      ' && sed -i "s|http://deb.debian.org|https://deb.debian.org|" /etc/apt/sources.list.d/debian.sources' \
+      >"$context/Dockerfile"
+    docker build -q -t "$base" "$context" >/dev/null
+    args=(--network host --build-arg "BASE_IMAGE=$base" --build-arg HTTPS_PROXY --build-arg https_proxy)
+  fi
+  docker build -q "${args[@]}" -f "$XC_REPO/container/Dockerfile" -t "$tag" "$XC_REPO" >/dev/null
+}
+
 # in_xwiki <command...>: run a command in the container of XWiki.
 in_xwiki() { docker exec -i "$XC_XWIKI" "$@"; }
 
@@ -80,6 +102,18 @@ docker_health_is() { [ "$(docker_health "$1")" = "$2" ]; }
 
 # jvm_age: print for how many seconds the JVM of XWiki has run.
 jvm_age() { in_xwiki ps -o etimes= -p 1 | tr -d ' '; }
+
+# unpack_report <container> <archive in it>: extract a report on the host, and set R to its
+# directory.
+unpack_report() {
+  rm -rf "$BATS_TEST_TMPDIR/report"
+  mkdir "$BATS_TEST_TMPDIR/report"
+  docker exec "$1" cat "$2" | tar -xzf - -C "$BATS_TEST_TMPDIR/report"
+  local found=("$BATS_TEST_TMPDIR"/report/*)
+  [ "${#found[@]}" -eq 1 ]
+  # shellcheck disable=SC2034  # for the test
+  R="${found[0]}"
+}
 
 # json <python expression on d>: evaluate it on $output parsed as JSON, and print the result.
 json() {

@@ -175,6 +175,39 @@ xinit_state_become_owner() {
   exit "$rc"
 }
 
+# xinit_dir_is_roots <path>: a directory that root alone can write in.
+xinit_dir_is_roots() {
+  local info
+  [ -d "$1" ] || return 1
+  info="$(stat -L -c '%u %a' -- "$1" 2>/dev/null)" || return 1
+  [[ "$info" =~ ^0\ [0-7]?[0-7][0145][0145]$ ]]
+}
+
+# xinit_logfile_tail <file> <tail argument>...: print the end of a log file, as tail does with
+# these arguments. Returns 1 when the file cannot be read.
+#
+# The directory of a log often belongs to the user XWiki runs as, and root opens nothing in the
+# directory of another user: it reads the file as that user, who gets no terminal and nothing of
+# the environment of root. What is in a directory of root that others can write in is not read
+# by root at all. The file has to be a file, not a link to one.
+xinit_logfile_tail() {
+  local file="$1" dir owner
+  shift
+  [ -f "$file" ] && [ ! -L "$file" ] || return 1
+  dir="${file%/*}"
+  if [ "$(id -u)" = 0 ] && ! xinit_dir_is_roots "${dir:-/}"; then
+    owner="$(stat -L -c '%u:%g' -- "${dir:-/}" 2>/dev/null)" || return 1
+    [[ "$owner" =~ ^([0-9]+):([0-9]+)$ ]] || return 1
+    [ "${BASH_REMATCH[1]}" != 0 ] || return 1
+    command -v setpriv >/dev/null 2>&1 && command -v setsid >/dev/null 2>&1 || return 1
+    env -i "PATH=$PATH" setsid --wait setpriv --reuid="${BASH_REMATCH[1]}" \
+      --regid="${BASH_REMATCH[2]}" --clear-groups -- tail "$@" -- "$file" </dev/null 2>/dev/null
+    return
+  fi
+  [ -r "$file" ] || return 1
+  tail "$@" -- "$file" 2>/dev/null
+}
+
 # xinit_invoker: print the name of the user who runs this command, through sudo or not.
 xinit_invoker() {
   local name="${XINIT_INVOKER:-${SUDO_USER:-}}"

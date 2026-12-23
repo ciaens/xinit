@@ -40,6 +40,8 @@ tests/run.sh --suite integration --filter 'S-HTTP' --reuse xinit-tomcat10-pgsql 
   it, or `--reuse NAME` to run in a container you already started (faster, but state from earlier
   runs may leak into it).
 - Behind an HTTPS-intercepting proxy, export `XINIT_TEST_CA` (see test-env.md).
+- The container suite builds the image of xinit (`container/Dockerfile`), with packages of
+  Debian: behind an HTTPS-intercepting proxy it needs `XINIT_TEST_CA` too.
 - The container suite pulls its two images when they are missing. Others are named with
   `XINIT_TEST_OFFICIAL_IMAGE` and `XINIT_TEST_POSTGRES_IMAGE`. Each of its test files starts its
   own containers and removes them; what they printed is kept in the results as
@@ -260,9 +262,9 @@ DESIGN.md's statuses and exit codes: 0 ok, 1 warn, 2 crit, 3 unknown.
 ### Containers: `tests/container/` (Phase 4; the official `xwiki` image, not the systemd test image), and unit tests on its files
 | Id | Phase | Setup | Expected |
 |---|---|---|---|
-| S-CONT-01 | 4 | xinit inside the official image, with a `HEALTHCHECK` | the layout is found with no configuration, profile `container`; every check runs; `check --health` exit 0, and Docker says `healthy`; nothing written; no `systemctl` attempted |
+| S-CONT-01 | 4 | xinit inside the official image, with a `HEALTHCHECK` | the layout is found with no configuration, profile `container`; every check runs; `check --health` exit 0, and Docker says `healthy`; nothing written; the report holds the log, and the JVM is asked for its thread dumps with a signal; no `systemctl` attempted |
 | S-CONT-02 | 4 | frozen JVM; then the same during a maintenance | `check --health` exits 1 within the timeout, and Docker says `unhealthy` and restarts nothing; `healthy` again once the JVM runs; exit 0 during a maintenance |
-| S-CONT-03 | 4 | sidecar with a shared PID namespace | the layout and the checks read the files of XWiki through its JVM, with `BASE_URL` configured; report holds a thread dump |
+| S-CONT-03 | 4 | sidecar with a shared PID namespace | the layout and the checks read the files of XWiki through its JVM, with `BASE_URL` configured; the report holds three thread dumps taken with `jattach` and the log of XWiki, and not the sockets of the sidecar; no added capability |
 | S-CONT-04 | 4 | network-only sidecar | http/rest/db checks only, the others `unknown` |
 | S-CONT-05 | 4 | just started | the grace period: never unhealthy from the start of the container until XWiki answers |
 

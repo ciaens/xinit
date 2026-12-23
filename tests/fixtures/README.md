@@ -52,6 +52,11 @@ of the container, and `cmd/commands.txt` the commands it has among those xinit m
 XWiki logged one `OutOfMemoryError` as the cause of an error, then the JVM ended. What the JVM
 printed itself about it is not in that file: it went to the output of the container.
 
+## jattach
+
+`jattach/threaddump.txt` is what `jattach <pid> threaddump` printed for the JVM of the official
+image, from a sidecar, cut to its first twelve threads.
+
 ## Journal
 
 `journal/` holds journal lines of real events, as `journalctl -o cat` prints them: a heap

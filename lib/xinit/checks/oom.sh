@@ -65,9 +65,8 @@ _XINIT_OOM_RE='^((Exception in thread "[^"]*" )+|Caused by: )?java\.lang\.OutOfM
 _XINIT_OOM_RE+='|^Exception: java\.lang\.OutOfMemoryError thrown from '
 
 # _xinit_oom_file <file> <seconds>: put in XINIT_OOM_LINES the lines of a log file that tell of
-# a heap error in the last seconds. Returns 1 when the file cannot be read. It has to be a file
-# and not a link: the directory of a log often belongs to the user XWiki runs as, and xinit may
-# be root.
+# a heap error in the last seconds. Returns 1 when the file cannot be read
+# (xinit_logfile_tail).
 #
 # A line XWiki logs starts with its date and time, as "2026-12-23 15:11:25,516", in the time
 # zone of the JVM, which is taken to be the one of xinit. A line without a date belongs with
@@ -76,12 +75,11 @@ _XINIT_OOM_RE+='|^Exception: java\.lang\.OutOfMemoryError thrown from '
 _xinit_oom_file() {
   local file="$1" now since
   XINIT_OOM_LINES=""
-  [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 1
   now="$(xinit_now)" || return 1
   printf -v since '%(%Y-%m-%d %H:%M:%S)T' "$((now - $2))"
   # The expression has backslashes, which awk would read in a -v value: it goes in the
   # environment. No {n} in the expression of the date: mawk has none.
-  XINIT_OOM_LINES="$(tail -c "$_XINIT_OOM_FILE_BYTES" -- "$file" 2>/dev/null |
+  XINIT_OOM_LINES="$(xinit_logfile_tail "$file" -c "$_XINIT_OOM_FILE_BYTES" |
     XINIT_AWK_RE="$_XINIT_OOM_RE" awk -v since="$since" '
       /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]/ {
         stamp = substr($0, 1, 19)
