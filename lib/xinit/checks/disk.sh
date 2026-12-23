@@ -44,7 +44,7 @@ xinit_check_disk() {
     xinit_result disk unknown bad-config "DISK_WARN and DISK_CRIT must be percentages"
     return 0
   fi
-  path="${XINIT_ROOT:-}$dir"
+  path="${XINIT_ROOT:-}$XINIT_INSTALL_PREFIX$dir"
   if [ ! -d "$path" ]; then
     xinit_result disk unknown no-dir "the permanent directory $dir does not exist, or cannot be reached"
     return 0

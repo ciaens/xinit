@@ -33,7 +33,9 @@ fake() {
 # calls <command>: the recorded calls of a fake, one per line.
 calls() { cat "$FAKEBIN/$1.calls" 2>/dev/null || true; }
 
-# use_fixture <variant>: run xinit against a copy of tests/fixtures/<variant>.
+# use_fixture <variant>: run xinit against a copy of tests/fixtures/<variant>. The variant
+# docker-postgres-tomcat is the official image of XWiki: a container without systemd, whose
+# first process is the JVM.
 #   - XINIT_ROOT is the copy, so tests may change its files;
 #   - systemctl and dpkg-query are fakes that replay the fixture's cmd/ outputs;
 #   - the processes of cmd/ps-unit-user.txt exist under $XINIT_ROOT/proc;
@@ -84,6 +86,8 @@ use_fixture() {
     mkdir -p "$XINIT_ROOT/proc/$pid"
     echo "$comm" >"$XINIT_ROOT/proc/$pid/comm"
   done <"$FIXTURE/cmd/ps-unit-user.txt"
+  # The test images run systemd, which shows there. The official image of XWiki has none.
+  case "$variant" in docker-*) ;; *) mkdir -p "$XINIT_ROOT/run/systemd/system" ;; esac
 
   fake dpkg-query 'cat "$XINIT_ROOT/cmd/dpkg-query.txt"'
   # systemctl show -p <property> --value <unit>

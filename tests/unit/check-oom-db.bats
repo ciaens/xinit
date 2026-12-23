@@ -208,8 +208,8 @@ journal_reads() { calls journalctl | grep -v -- ' -n 0$'; }
   expect oom unknown no-access
 }
 
-@test "oom: a log that is not the journal, or a bad window, is unknown" {
-  check oom -o LOG_SOURCE=file:/var/log/xwiki.log
+@test "oom: a log that is neither the journal nor a file, or a bad window, is unknown" {
+  check oom -o LOG_SOURCE=syslog
   expect oom unknown no-journal
   check oom -o OOM_WINDOW=1h
   expect oom unknown bad-config

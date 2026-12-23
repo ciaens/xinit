@@ -26,7 +26,8 @@ hardening.
 What exists: `xinit layout` and `xinit check` (Phase 1), which only read, `xinit maint`,
 `xinit watch` and `xinit setup` (Phase 2), with the commands the installed units run (`act`,
 `notify`, `warmup`), `xinit report` with the notifications by mail and to a webhook, and the
-metrics for Prometheus (Phase 3).
+metrics for Prometheus (Phase 3). Phase 4 (containers) is in progress: the profile `container`
+and `LOG_SOURCE=file:` exist.
 
 Load the XWiki plugin from https://github.com/xwiki/xwiki-dev-llm (clone it, then
 `claude plugin marketplace add <clone>` and `claude plugin install xwiki@xwiki-dev-llm`). It holds
@@ -172,6 +173,17 @@ These are verified on XWiki 18.9.0 / 17.10 with the Debian packages. The details
 - `logger --journald` reads `FIELD=value` lines from its standard input, and succeeds without a
   word when there is no journal.
 - bash keeps a `HOSTNAME` it finds in its environment: a unit test sets the host name that way.
+- The official image of XWiki (`xwiki:lts-postgres-tomcat`) has no `HEALTHCHECK`, runs the JVM
+  as root and as its first process, and has a JRE: no `jcmd`. It has no client of the database.
+  Its `xwiki.log`, in the permanent directory, holds what XWiki logs: what the JVM prints itself
+  is in the output of the container only, a `kill -3` thread dump included.
+- From a container that shares the PID namespace of XWiki, `/proc/<pid>/root` and `jattach` work
+  for the user of the JVM with the default capabilities, and not for another user.
+- A container that joins the PID namespace of another is killed when that other one stops. The
+  first process of a namespace gets no `SIGKILL` nor `SIGSTOP` from inside it.
+- Docker and compose restart nothing when a container is unhealthy.
+- The unit test fixtures of the test images stand for hosts that run systemd
+  (`run/systemd/system` exists there): `docker-postgres-tomcat` is the official image.
 - Guests can read most pages, REST included. To check credentials, use
   `/bin/admin/XWiki/XWikiPreferences`: 200 for an admin, 403 for a logged-in user, 302 for a guest.
 

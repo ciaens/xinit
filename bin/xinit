@@ -42,6 +42,8 @@ fi
 . "$XINIT_LIB_DIR/profiles/debian-tomcat.sh"
 # shellcheck source=../lib/xinit/profiles/debian-xjetty.sh
 . "$XINIT_LIB_DIR/profiles/debian-xjetty.sh"
+# shellcheck source=../lib/xinit/profiles/container.sh
+. "$XINIT_LIB_DIR/profiles/container.sh"
 # shellcheck source=../lib/xinit/profiles/war.sh
 . "$XINIT_LIB_DIR/profiles/war.sh"
 # shellcheck source=../lib/xinit/check.sh

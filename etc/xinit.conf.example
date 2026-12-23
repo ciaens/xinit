@@ -14,7 +14,7 @@
 # For a WAR deployed by hand, set UNIT, WEBAPP_DIR and BASE_URL. The rest is read from the files
 # under WEBAPP_DIR.
 
-# The kind of installation: debian-tomcat, debian-xjetty or war. Detected.
+# The kind of installation: debian-tomcat, debian-xjetty, container or war. Detected.
 #PROFILE=
 # The systemd unit that runs XWiki. Detected for the Debian packages.
 #UNIT=
@@ -28,7 +28,8 @@
 # The URL of XWiki as seen from this host, without a trailing /. Detected for the Debian packages
 # from the servlet container's configuration, for example http://localhost:8080/xwiki
 #BASE_URL=
-# Where XWiki logs. Default: journal:<UNIT>. Only the systemd journal is supported.
+# Where XWiki logs: journal:<unit>, or file:/path of a log file. Default: journal:<UNIT>, and
+# in a container the file xwiki.log of the official image.
 #LOG_SOURCE=
 # A file holding the PID of the JVM, when the unit's main process is not the JVM itself.
 #PID_FILE=

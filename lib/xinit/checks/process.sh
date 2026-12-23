@@ -59,9 +59,12 @@ xinit_check_process() {
     esac
     return 0
   fi
-  # No systemd: only the PID file can tell.
+  # No systemd: only the PID file can tell, or the processes in sight in a container.
   if [ -n "$pid" ]; then
     xinit_result process ok running "the JVM is running, pid $pid" "${metrics[@]}"
+  elif [ "${XINIT_LAYOUT[PROFILE]-}" = container ]; then
+    xinit_result process unknown no-jvm \
+      "no JVM of XWiki is in sight: XWiki is stopped, or this container does not share its PID namespace"
   elif [ -n "${XINIT_CFG[PID_FILE]-}" ]; then
     xinit_result process crit stopped "no JVM is running with the PID in ${XINIT_CFG[PID_FILE]}"
   else

@@ -120,7 +120,7 @@ _xinit_report_secrets() {
   local file line word next=0 value
   local re_pgpass='^(([^:\\]|\\.)*:){4}(.*)$'
   local re_mycnf='^[[:space:]]*password[[:space:]]*=[[:space:]]*(.*)$'
-  file="${XINIT_ROOT:-}${XINIT_LAYOUT[CONFIG_DIR]-}/hibernate.cfg.xml"
+  file="${XINIT_ROOT:-}$XINIT_INSTALL_PREFIX${XINIT_LAYOUT[CONFIG_DIR]-}/hibernate.cfg.xml"
   if [ -n "${XINIT_LAYOUT[CONFIG_DIR]-}" ] && [ -r "$file" ]; then
     xinit_hibernate_get "$file" connection.password 2>/dev/null || true
   fi

@@ -7,37 +7,98 @@ fighting the orchestrator.
 
 | Mode | Where xinit runs | Checks | Diagnostics | Restart |
 |---|---|---|---|---|
-| in-container | inside the official `xwiki` image (added layer or mounted) | process, http, rest, jvm, oom, disk, db (if a client is present) | full (`jcmd` from the image's JDK) | **never**: `xinit check --health` exit code; orchestrator restarts |
-| sidecar, shared PID namespace | own small image (`container/Dockerfile.sidecar`); compose `pid: "service:xwiki"`, k8s `shareProcessNamespace: true` | all of the above | full, if the sidecar has a `jcmd` of the same major version, or uses `jattach` | never |
-| sidecar, network only | own image, nothing shared | http, rest, db | HTTP-side only | never |
+| in-container | inside the official `xwiki` image, in a layer added to it | process, http, rest, oom, disk, db | thread dumps when `jattach` or `jcmd` is added too | never: `xinit check --health` gives the exit code, and what runs the container restarts it |
+| sidecar, shared PID namespace | its own small image (`container/Dockerfile`); XWiki joins its PID namespace (compose `pid: "service:xinit"`, k8s `shareProcessNamespace: true`) | all of the above | thread dumps with `jattach`, as the user of the JVM | never by default; with compose, on request, by stopping the JVM, which Docker starts again |
+| sidecar, network only | its own image, nothing shared | http, rest, db | what the network shows | never |
+
+## Verified on the official image
+
+On `xwiki:lts-postgres-tomcat` (XWiki 17.10.16, Ubuntu 26.04), before any code:
+- **It defines no `HEALTHCHECK`.** The JVM runs as root and is the first process of the
+  container.
+- **It has** bash 5.3, mawk, curl, perl and `ps`, and a Java 25 JRE: no `jcmd`, no client of
+  the database, no `ss`.
+- **XWiki logs** to the output of the container, and to
+  `/usr/local/xwiki/data/logs/xwiki.log`, which the image rotates itself. What the JVM prints
+  itself is in the output of the container only.
+- **A thread dump asked with `kill -3`** goes to the output of the container: xinit cannot
+  read it back.
+- **`jattach`** (a package of Debian 13, 46 kB) gets a thread dump from that JRE, with the
+  `cpu=` and `nid=` of each thread. From a sidecar that shares the PID namespace it works as
+  root with the default capabilities, and not as another user.
+- **A sidecar reads the files of XWiki** through `/proc/<pid>/root`, under the same conditions.
+  `df` gives the right numbers for a volume read that way.
+- **The direction of the PID namespace matters.** A sidecar that joins the namespace of XWiki
+  is killed each time the container of XWiki stops. When XWiki joins the namespace of the
+  sidecar, the sidecar stays: this is also what a pod of Kubernetes does.
+- **In a shared namespace, `SIGTERM` stops the JVM**, and the restart policy of Docker starts
+  the container again. `SIGKILL` and `SIGSTOP` do nothing to the first process of a namespace
+  when they come from inside it.
+- **Docker and compose mark a container unhealthy and restart nothing.** Kubernetes restarts on
+  a liveness probe.
+
+## Decisions
+
+Taken with the project lead before the work started:
+- **A profile `container`**, detected where systemd does not run. It has no unit. A sidecar is
+  told the URL of XWiki, and reads its files through the JVM it sees.
+- **`LOG_SOURCE=file:PATH`**: the oom check and the report read a log file. It serves the WAR
+  installs that log to a file too.
+- **`xinit check --health`** exits 0 or 1: 1 only when a check of `ACT_ON` is `crit`. A starting
+  XWiki is healthy. It writes nothing.
+- **Thread dumps** with `jcmd` or `jattach` when one is there and xinit runs as the user of the
+  JVM. Else `kill -3`, and the report says that the dumps are in the output of the container.
+- **`xinit run`** runs `xinit watch` every minute, where no systemd timer does.
+- **The restart with compose is a setting, off by default**: the sidecar sends `SIGTERM` to the
+  JVM, and the restart policy of Docker does the rest. Kubernetes has its liveness probe.
+- **No `xinit serve`** (an HTTP endpoint for probes and metrics) in this phase: it needs
+  another tool and a listening port, and exec probes cover the in-container case.
+- **The Kubernetes example is validated against its schema only**: no cluster runs in the
+  tests.
+- **XINIT-7 comes here**: on a host, `xinit setup` installs a logrotate snippet when XWiki logs
+  to a file. Nothing in containers: the official image rotates its own log.
+- **The tests use the official image as it is**, not provisioned: the Distribution Wizard is
+  pending, which the checks say and which stops none of the scenarios.
+
+Order of work: the profile and the log file; `xinit check --health`; the thread dumps and the
+report; `xinit run`, the sidecar image and the compose example; the Kubernetes example; XINIT-7;
+then the docs, a review and the full runs.
 
 ## Tasks
-- Container profile:
-  - detect the official image layout and read the DB settings from its env vars
-    (`DB_HOST`, `DB_DATABASE`, `DB_USER`, `DB_PASSWORD`) or from `hibernate.cfg.xml`;
-  - use `BASE_URL=http://localhost:8080` (root context).
-- `xinit check --health`:
-  - a short timeout and no side effects;
-  - a grace period based on JVM uptime, so a starting wiki is not killed by its liveness probe.
-- `xinit serve` (optional): a tiny HTTP endpoint (via `socat` or `busybox httpd` CGI) exposing
-  `/healthz` and `/metrics` for k8s probes and Prometheus scraping, for clusters that prefer
-  HTTP probes.
-- Sidecar image: Debian slim with bash, curl, the DB clients and `jattach`. Its size is a target to
-  track.
-- Examples:
-  - `container/examples/compose.yaml` (xwiki + postgres + xinit sidecar, `HEALTHCHECK`);
-  - `container/examples/k8s.yaml` (probes and sidecar).
-- Integration test against the **official** `xwiki:<lts>-postgres-tomcat` image: in-container,
-  sidecar with a shared PID namespace, and network-only sidecar.
 
-## To verify before implementing
-- Whether the official image already defines a `HEALTHCHECK`, and what it checks.
-- The `jcmd` attach constraints across PID namespaces: same UID, `/tmp/.java_pid<pid>` visibility,
-  and `/proc/<pid>/root/tmp` being reachable. `jattach` handles this but needs `SYS_PTRACE`.
+### 4.1 The profile `container` and the log file (done)
+
+As [../checks.md](../checks.md) describes. Found while coding:
+- The process check says `unknown`, reason `no-jvm`, when no JVM is in sight: xinit cannot tell
+  a stopped XWiki from a PID namespace that is not shared. The http check tells a stopped XWiki.
+- In a log file the time of an error is the date of the last line XWiki logged before it. The
+  JVM and xinit have to use the same time zone.
+- `Exception: java.lang.OutOfMemoryError thrown from the UncaughtExceptionHandler` is another
+  line the JVM writes when it runs out of memory: it counts now, in the journal too.
+- With a small heap the JVM of the official image ended at once, and the errors it printed
+  itself were not in `xwiki.log`: the oom check sees what XWiki logged, not more.
+
+### 4.2 `xinit check --health`
+- a short timeout and no side effects;
+- the grace period of `STARTUP_GRACE`, so a starting wiki is not killed by its liveness probe;
+- an example of an image made from the official one, with `HEALTHCHECK`.
+
+### 4.3 Thread dumps and the report
+
+### 4.4 `xinit run`, the sidecar image and the compose example
+- Sidecar image: Debian slim with bash, curl, `ps`, the clients of the databases and `jattach`.
+  Its size is a target to track.
+- `container/examples/compose.yaml`: xwiki, postgres and the sidecar.
+
+### 4.5 The Kubernetes example
+- `container/examples/k8s.yaml`: the probes and the sidecar.
+
+### 4.6 Log rotation (XINIT-7)
 
 ## Acceptance
 - `docker compose up` with the example gives `healthy`.
-- `docker kill -s STOP` on the JVM gives `unhealthy` within the configured retries, and the
-  sidecar's report holds a thread dump taken through the shared PID namespace.
-- None of the container modes tries `systemctl`, writes outside its volume, or needs root, apart
-  from `SYS_PTRACE` for `jattach` when that is used.
+- `docker kill -s STOP` on the JVM gives `unhealthy` within the configured retries. A JVM that
+  is stopped gives no thread dump: the report of the sidecar holds one taken through the shared
+  PID namespace on a JVM that runs.
+- None of the container modes tries `systemctl`, or needs an added capability. A thread dump
+  with `jattach` makes the JVM open a socket in its own `/tmp`.

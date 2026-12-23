@@ -196,6 +196,7 @@ DESIGN.md's statuses and exit codes: 0 ok, 1 warn, 2 crit, 3 unknown.
 | S-OOM-02 | 1 | heap OOM fault, then restart | `oom` ok (OOM older than the last start) |
 | S-OOM-03 | 1 | kernel OOM fault | `oom` warn, reason `kernel`. On cgroup v1 systemd has restarted XWiki: `process` ok. On cgroup v2 the unit of the package is left down: `process` crit, reason `failed` |
 | S-OOM-04 | 1 | `xinit check oom` as a user who may not read the journal | `oom` unknown, reason `no-access`, not ok |
+| S-OOM-05 | 4 | `LOG_SOURCE=file:…` with a heap error in the file; an older JVM; a host with a unit | `oom` crit, reason `heap`; ok when the error is older than the JVM or than `OOM_WINDOW`; the kernel's kills are still read from the journal when there is a unit |
 | S-FMT-01 | 1 | any | `--format json` parses; `--format nagios` first line `XINIT <STATUS> - …` and exit code matches |
 
 ### Maintenance: `40-maint.bats`
@@ -250,9 +251,9 @@ DESIGN.md's statuses and exit codes: 0 ok, 1 warn, 2 crit, 3 unknown.
 ### Containers: `60-container.bats` (Phase 4; uses the official `xwiki` image, not the systemd test image)
 | Id | Phase | Setup | Expected |
 |---|---|---|---|
-| S-CONT-01 | 4 | xinit inside the official image | `check --health` exit 0; no `systemctl` attempted |
+| S-CONT-01 | 4 | xinit inside the official image | the layout is found with no configuration, profile `container`; every check runs; `check --health` exit 0; no `systemctl` attempted |
 | S-CONT-02 | 4 | frozen JVM | `check --health` exits 1 within the timeout |
-| S-CONT-03 | 4 | sidecar with a shared PID namespace | report holds a thread dump |
+| S-CONT-03 | 4 | sidecar with a shared PID namespace | the layout and the checks read the files of XWiki through its JVM, with `BASE_URL` configured; report holds a thread dump |
 | S-CONT-04 | 4 | network-only sidecar | http/rest/db checks only, the others `unknown` |
 | S-CONT-05 | 4 | just started | the grace period: not unhealthy while starting |
 

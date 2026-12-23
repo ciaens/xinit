@@ -2,7 +2,8 @@
 # Copy the files and command outputs xinit reads from a test image into tests/fixtures/<variant>/.
 #
 # Usage: tests/fixtures/collect.sh [variant...]     (default: every variant in tests/env/variants
-#                                                    whose image exists locally)
+#                                                    whose image exists locally, and the
+#                                                    official image of XWiki when it is there)
 #
 # For each variant it starts a disposable container, waits for XWiki, copies the files, replaces
 # secrets with REDACTED, and removes the container. See README.md for the layout of the result.
@@ -118,7 +119,69 @@ PYEOF
   (cd "$out" && find . -type f | sort | sed 's#^\./#   #')
 }
 
+# The official image of XWiki (https://hub.docker.com/_/xwiki), for the container profile. It is
+# not one of the test images: there is no systemd in it, and the JVM is its first process. Its
+# entry point writes the configuration before the JVM starts, so no database is needed here.
+OFFICIAL_IMAGE="${XINIT_TEST_OFFICIAL_IMAGE:-xwiki:lts-postgres-tomcat}"
+OFFICIAL_FIXTURE=docker-postgres-tomcat
+
+collect_official() {
+  local name="xinit-fixtures-official" out="$HERE/$OFFICIAL_FIXTURE" xed hib
+  local password="Fixture-Pa55word"
+  docker image inspect "$OFFICIAL_IMAGE" >/dev/null 2>&1 \
+    || die "no image $OFFICIAL_IMAGE: pull it with docker pull $OFFICIAL_IMAGE"
+
+  echo "== $OFFICIAL_FIXTURE ($OFFICIAL_IMAGE)"
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  docker run -d --name "$name" -e "DB_PASSWORD=$password" "$OFFICIAL_IMAGE" >/dev/null
+  # shellcheck disable=SC2064  # expand $name now
+  trap "docker rm -f '$name' >/dev/null 2>&1 || true" EXIT
+  local tries=0
+  until [ "$(docker exec "$name" cat /proc/1/comm 2>/dev/null)" = java ]; do
+    tries=$((tries + 1))
+    [ "$tries" -le 60 ] || die "$OFFICIAL_IMAGE: the JVM did not start"
+    sleep 1
+  done
+
+  rm -rf "$out"
+  mkdir -p "$out/cmd"
+  printf '%s\n' \
+    /usr/local/tomcat/webapps/ROOT/WEB-INF/hibernate.cfg.xml \
+    /usr/local/tomcat/webapps/ROOT/WEB-INF/xwiki.properties \
+    /usr/local/tomcat/webapps/ROOT/META-INF/extension.xed \
+    /usr/local/tomcat/conf/server.xml |
+    docker exec -i "$name" tar -ch --ignore-failed-read -T - -f - 2>/dev/null | tar -x -C "$out" -f -
+
+  in_c() { docker exec "$name" "$@"; }
+  # Every process of the container, without its arguments: the first one is the JVM.
+  in_c ps -e -o pid,ppid,user,comm > "$out/cmd/ps-unit-user.txt"
+  in_c cat /proc/1/comm > "$out/cmd/proc-1-comm.txt"
+  in_c sh -c "dpkg-query -W -f '\${Package}\t\${Version}\t\${db:Status-Abbrev}\n' \
+    'xwiki*' 'tomcat*' 2>/dev/null || true" > "$out/cmd/dpkg-query.txt"
+  in_c sh -c 'command -v systemctl journalctl jcmd jattach psql mariadb ss || true' \
+    > "$out/cmd/commands.txt"
+
+  xed="$out/usr/local/tomcat/webapps/ROOT/META-INF/extension.xed"
+  [ -f "$xed" ] || die "$OFFICIAL_FIXTURE: extension.xed not found"
+  { sed -n '1,/<\/summary>/p' "$xed"; echo '    <!-- truncated by tests/fixtures/collect.sh -->'
+      echo '</extension>'; } > "$xed.tmp"
+  mv "$xed.tmp" "$xed"
+
+  hib="$out/usr/local/tomcat/webapps/ROOT/WEB-INF/hibernate.cfg.xml"
+  [ -f "$hib" ] || die "$OFFICIAL_FIXTURE: hibernate.cfg.xml not found"
+  sed -i -E 's#(name="(hibernate\.)?connection\.password">)[^<]*<#\1REDACTED<#' "$hib"
+  if grep -rqF -- "$password" "$out"; then
+    die "$OFFICIAL_FIXTURE: the database password is still present in $out"
+  fi
+
+  chmod -R u=rwX,go=rX "$out"
+  docker rm -f "$name" >/dev/null
+  trap - EXIT
+  (cd "$out" && find . -type f | sort | sed 's#^\./#   #')
+}
+
 if [ $# -eq 0 ]; then
+  docker image inspect "$OFFICIAL_IMAGE" >/dev/null 2>&1 && set -- "$OFFICIAL_FIXTURE"
   while read -r variant _; do
     case "$variant" in ''|'#'*) continue ;; esac
     docker image inspect "xinit-test/xwiki:$variant" >/dev/null 2>&1 && set -- "$@" "$variant"
@@ -127,5 +190,9 @@ fi
 [ $# -gt 0 ] || die "no variant given and no local test image found"
 
 for variant in "$@"; do
-  collect "$variant"
+  if [ "$variant" = "$OFFICIAL_FIXTURE" ]; then
+    collect_official
+  else
+    collect "$variant"
+  fi
 done

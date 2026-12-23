@@ -25,16 +25,21 @@
 # one it was: config, detected or default. A key that could not be determined is not set.
 #
 # Every file of the installation is read under $XINIT_ROOT (empty by default), so that xinit can
-# inspect a file tree that is not mounted at /.
+# inspect a file tree that is not mounted at /. The files of XWiki itself are read under
+# $XINIT_ROOT$XINIT_INSTALL_PREFIX: the prefix is where another container keeps them, seen from
+# this one (profiles/container.sh), and is empty everywhere else.
 
 declare -gA XINIT_LAYOUT=() XINIT_LAYOUT_SRC=()
+XINIT_INSTALL_PREFIX=""
 # The layout keys, in display order.
 XINIT_LAYOUT_KEYS=(PROFILE UNIT WEBAPP_DIR CONFIG_DIR PERMDIR BASE_URL LOG_SOURCE
   DB_TYPE DB_HOST DB_PORT DB_NAME DB_USER VERSION JVM_PID)
-# The keys without which nothing can be checked.
+# The keys without which nothing can be checked. A container has no unit, and a sidecar may see
+# nothing of XWiki but its URL.
 XINIT_LAYOUT_ESSENTIAL=(PROFILE UNIT WEBAPP_DIR CONFIG_DIR BASE_URL)
+XINIT_LAYOUT_ESSENTIAL_CONTAINER=(PROFILE BASE_URL)
 # The profiles, in detection order. "war" is not detected: the admin declares it.
-XINIT_PROFILES=(debian-tomcat debian-xjetty war)
+XINIT_PROFILES=(debian-tomcat debian-xjetty container war)
 
 # The layout keys the configuration may set. VERSION and JVM_PID are always read from the system.
 for _key in PROFILE UNIT WEBAPP_DIR CONFIG_DIR PERMDIR BASE_URL LOG_SOURCE \
@@ -117,7 +122,8 @@ _xinit_layout_profile() {
 
 # _xinit_layout_common: what every profile reads the same way, from XWiki's own files.
 _xinit_layout_common() {
-  local root="${XINIT_ROOT:-}" webapp="${XINIT_LAYOUT[WEBAPP_DIR]-}" config url pid
+  local root="${XINIT_ROOT:-}$XINIT_INSTALL_PREFIX" webapp="${XINIT_LAYOUT[WEBAPP_DIR]-}"
+  local config url pid log
   local -A db=()
   [ -n "$webapp" ] && xinit_layout_set CONFIG_DIR "$webapp/WEB-INF" default
   config="${XINIT_LAYOUT[CONFIG_DIR]-}"
@@ -143,6 +149,12 @@ _xinit_layout_common() {
   fi
   [ -n "${XINIT_LAYOUT[UNIT]-}" ] &&
     xinit_layout_set LOG_SOURCE "journal:${XINIT_LAYOUT[UNIT]}" default
+  # The official image also writes the log of XWiki in a file of the permanent directory. What
+  # the JVM prints itself is only in the output of the container, which cannot be read from here.
+  if [ "${XINIT_LAYOUT[PROFILE]-}" = container ] && [ -n "${XINIT_LAYOUT[PERMDIR]-}" ]; then
+    log="${XINIT_LAYOUT[PERMDIR]}/logs/xwiki.log"
+    [ -f "$root$log" ] && xinit_layout_set LOG_SOURCE "file:$log" detected
+  fi
   if pid="$(xinit_jvm_pid)"; then
     XINIT_LAYOUT[JVM_PID]="$pid"
     XINIT_LAYOUT_SRC[JVM_PID]=detected
@@ -151,13 +163,16 @@ _xinit_layout_common() {
 }
 
 # xinit_jvm_pid: print the PID of the JVM running XWiki. Returns 1 when there is none or when it
-# cannot be told: the unit's main process, else the one in PID_FILE, if it is a java process.
+# cannot be told: the unit's main process, else the one in PID_FILE, else the one found in a
+# container, if it is a java process.
 xinit_jvm_pid() {
   local root="${XINIT_ROOT:-}" unit="${XINIT_LAYOUT[UNIT]-}" pid_file="${XINIT_CFG[PID_FILE]-}"
-  local pid comm
+  local pid comm found=""
+  [ "${XINIT_LAYOUT[PROFILE]-}" = container ] && found="$_XINIT_CONTAINER_PID"
   for pid in \
     "$([ -n "$unit" ] && xinit_systemctl_show "$unit" MainPID)" \
-    "$([ -n "$pid_file" ] && [ -r "$root$pid_file" ] && head -n 1 "$root$pid_file")"; do
+    "$([ -n "$pid_file" ] && [ -r "$root$pid_file" ] && head -n 1 "$root$pid_file")" \
+    "$found"; do
     [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
     comm=""
     [ -r "$root/proc/$pid/comm" ] && read -r comm <"$root/proc/$pid/comm"
@@ -172,16 +187,19 @@ xinit_jvm_pid() {
 # xinit_layout_resolve: fill XINIT_LAYOUT. Returns 1 when an essential key is missing; the names
 # of the missing keys are then in XINIT_LAYOUT_MISSING.
 xinit_layout_resolve() {
-  local key
+  local key essential=("${XINIT_LAYOUT_ESSENTIAL[@]}")
   XINIT_LAYOUT=()
   XINIT_LAYOUT_SRC=()
   XINIT_LAYOUT_MISSING=()
+  XINIT_INSTALL_PREFIX=""
   _xinit_layout_from_config
   if _xinit_layout_profile; then
     "xinit_profile_${XINIT_LAYOUT[PROFILE]//-/_}_fill"
     _xinit_layout_common
   fi
-  for key in "${XINIT_LAYOUT_ESSENTIAL[@]}"; do
+  [ "${XINIT_LAYOUT[PROFILE]-}" = container ] &&
+    essential=("${XINIT_LAYOUT_ESSENTIAL_CONTAINER[@]}")
+  for key in "${essential[@]}"; do
     [ -n "${XINIT_LAYOUT[$key]+x}" ] || XINIT_LAYOUT_MISSING+=("$key")
   done
   [ "${#XINIT_LAYOUT_MISSING[@]}" -eq 0 ]
@@ -193,6 +211,9 @@ xinit_layout_explain_missing() {
   if [ -z "${XINIT_LAYOUT[PROFILE]+x}" ]; then
     xinit_log error "no XWiki installation was detected: for an XWiki that is not installed" \
       "from a Debian package, set UNIT, WEBAPP_DIR and BASE_URL in $conf"
+  elif [ "${XINIT_LAYOUT[PROFILE]}" = container ]; then
+    xinit_log error "XWiki is in another container: set ${XINIT_LAYOUT_MISSING[*]} in $conf," \
+      "or XINIT_${XINIT_LAYOUT_MISSING[0]} in the environment"
   else
     xinit_log error "the ${XINIT_LAYOUT[PROFILE]} installation is incomplete:" \
       "set ${XINIT_LAYOUT_MISSING[*]} in $conf"

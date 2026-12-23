@@ -30,6 +30,13 @@ tests/fixtures/collect.sh xjetty-pgsql     # one variant
 | `proc-1-comm.txt` | `/proc/1/comm` |
 | `systemd-detect-virt.txt` | `systemd-detect-virt --container` |
 
+## The official image
+
+`docker-postgres-tomcat/` comes from the official image of XWiki (`xwiki:lts-postgres-tomcat`),
+not from a test image: a container without systemd, whose first process is the JVM. It has the
+same layout, with the files of `/usr/local/tomcat`. `cmd/ps-unit-user.txt` lists every process
+of the container, and `cmd/commands.txt` the commands it has among those xinit may use (none).
+
 ## What differs from the instance
 
 - The database password in `hibernate.cfg.xml` is replaced by `REDACTED`. `collect.sh` then checks
@@ -38,6 +45,12 @@ tests/fixtures/collect.sh xjetty-pgsql     # one variant
   300 KB), and only the header is read.
 - A symbolic link is replaced by the file it points to. The packages link Tomcat's context file
   `Catalina/localhost/xwiki.xml` to `/etc/xwiki/xwiki-tomcatN.xml`.
+
+## Log file
+
+`logfile/heap-oom-xwiki-log.txt` is the `xwiki.log` of the official image started with a heap of 104 MB:
+XWiki logged one `OutOfMemoryError` as the cause of an error, then the JVM ended. What the JVM
+printed itself about it is not in that file: it went to the output of the container.
 
 ## Journal
 

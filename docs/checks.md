@@ -49,6 +49,29 @@ The configuration keys are documented in [`etc/xinit.conf.example`](../etc/xinit
 The exit code is 0 when `PROFILE`, `UNIT`, `WEBAPP_DIR`, `CONFIG_DIR` and `BASE_URL` are known.
 Otherwise it is 3, and the error message names what to configure.
 
+### In a container
+
+The profile `container` is XWiki as its official image runs it: no systemd, so no `UNIT`, and
+whatever runs the container restarts it. It is detected where systemd does not run and no
+`UNIT` is configured. What is known depends on where xinit runs:
+
+| Key | In the container of XWiki | In a sidecar that shares its PID namespace | In a sidecar that shares nothing |
+|---|---|---|---|
+| `PROFILE` | detected | detected | **to configure** (`XINIT_PROFILE=container`) |
+| `JVM_PID` | the first `java` process | the `java` process that has XWiki behind `/proc/<pid>/root` | unknown |
+| `WEBAPP_DIR` | the directory of `/usr/local/tomcat/webapps` that holds `WEB-INF/xwiki.properties`, or the configured one | the same, behind `/proc/<pid>/root` | unknown |
+| `BASE_URL` | the first plain HTTP `<Connector>` of `/usr/local/tomcat/conf/server.xml`, and the context named after the directory (none for `ROOT`) | **to configure**: `localhost` is another container there | **to configure** |
+| `PERMDIR`, `DB_*`, `VERSION` | as everywhere, from the files of XWiki | the same, behind `/proc/<pid>/root` | `DB_*` to configure; the others unknown |
+| `LOG_SOURCE` | `file:<PERMDIR>/logs/xwiki.log`, when the image writes that file | the same | unknown |
+
+- The exit code is 0 when `PROFILE` and `BASE_URL` are known.
+- A configuration key `KEY` is also read from the variable `XINIT_KEY` of the environment, which
+  is how a container is usually configured.
+- A sidecar reads the files of XWiki through `/proc/<pid>/root`, which the kernel opens to the
+  user of the JVM only: root, with the official image. No added capability is needed.
+- A sidecar that shares nothing runs the checks that the network answers: set
+  `CHECKS="http rest db"`. The others are `unknown`, and say why.
+
 A user who may not read `server.xml` or `hibernate.cfg.xml` gets `unknown` for the keys read from
 them. Set those keys in the configuration.
 
@@ -95,6 +118,7 @@ The unit is running, and its main process is a JVM.
 | warn | `starting`, `stopping` | the unit is changing state |
 | crit | `stopped`, `failed` | the unit is inactive or failed; or `PID_FILE` is set and no JVM has its PID |
 | unknown | `no-unit` | the unit does not exist; or there is no systemd and no `PID_FILE` |
+| unknown | `no-jvm` | in a container, no JVM of XWiki is in sight: XWiki is stopped, or xinit runs in a container that does not share its PID namespace |
 | unknown | `state` | any other unit state |
 
 Metrics: `uptime_seconds` of the JVM, `restarts` by systemd.
@@ -140,17 +164,29 @@ check does not see the wizard. The http check does.
 
 ### oom
 
-The journal of the unit, over the last `OOM_WINDOW` seconds.
+The log of XWiki, over the last `OOM_WINDOW` seconds: the journal of the unit, or a file with
+`LOG_SOURCE=file:/path`.
 
 | Status | Reason | When |
 |---|---|---|
 | ok | `ok` | nothing found |
 | crit | `heap` | `java.lang.OutOfMemoryError` since the JVM started, in a line the JVM wrote itself or as the cause in a stack trace: at the start of the line. The words inside a message XWiki logged do not count. That JVM is unreliable until it is restarted. Without a running JVM, the errors of the last one count: since the unit last started. |
 | warn | `kernel` | the kernel's OOM killer killed a process of the unit's control group. The memory settings need attention, which a restart does not give. On cgroup v1, systemd has usually restarted XWiki by then. On cgroup v2, systemd ends the unit with the result `oom-kill` and starts it again only if its `Restart=` is `on-failure` or `always`, which the units of the packages are not: the process check then says `failed`, and `xinit setup` makes systemd start it again. |
-| unknown | `no-access` | the user may not read the journal (group `systemd-journal`) |
-| unknown | `no-journal`, `bad-config` | `LOG_SOURCE` is not the journal; `OOM_WINDOW` is not a number |
+| unknown | `no-access` | the user may not read the journal (group `systemd-journal`), or the log file |
+| unknown | `no-journal`, `bad-config` | `LOG_SOURCE` is neither the journal nor a file; it names a file without its full path; `OOM_WINDOW` is not a number |
 
 Metrics: `heap_errors`, `kernel_kills`.
+
+In a log file:
+- The end of the file is read, 16 MiB at most. It has to be a file: a link is not followed.
+- The time of an error is the date at the start of the last line XWiki logged before it
+  (`2026-12-23 15:11:25,516`), read in the time zone of xinit: the JVM has to use the same one.
+  What comes before the first dated line is left out.
+- The file holds what XWiki logs. What the JVM prints itself goes to its output: with the
+  official image that is the output of the container, which xinit cannot read. An error that
+  only the JVM told is not seen there.
+- The kernel and systemd tell of a kill in the journal, wherever XWiki logs: it is read when
+  there is a unit. In a container nothing tells of one, and `kernel_kills` has no sample.
 
 ### db
 
