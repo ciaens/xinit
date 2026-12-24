@@ -9,7 +9,7 @@ and tested, and each phase has its own document with tasks and acceptance criter
 | [1](phases/phase-1-detect-and-check.md) (done) | Detection + read-only checks | `xinit layout`, `xinit check` on Debian Tomcat 10/11, xjetty and declared WAR; text/JSON/Nagios output | XINIT-10, 11, 16, 17, 20, 24 |
 | [2](phases/phase-2-act.md) (done) | Acting safely | `xinit watch` + restart policy, maintenance, `xinit setup`: systemd timer and drop-in, crash notification, warm-up, non-root via a systemd path unit | XINIT-2, 14, 15, 21, 22 |
 | [3](phases/phase-3-diagnose-and-notify.md) (done) | Diagnostics + notifications | `xinit report` bundle (thread dumps, journal, DB activity, OOM), mail + webhook, Prometheus textfile | XINIT-4, 5, 23, 27, 31 |
-| [4](phases/phase-4-containers.md) | Containers | in-container health check, sidecar image, compose/k8s examples, tested against the official `xwiki` image; log rotation for WAR installs | XINIT-7, 26 |
+| [4](phases/phase-4-containers.md) (done) | Containers | in-container health check, sidecar image, compose/k8s examples, tested against the official `xwiki` image; log rotation for WAR installs | XINIT-7, 26 |
 | [5](phases/phase-5-security.md) | Service hardening | tested systemd hardening levels for the XWiki unit (`xinit setup --harden`), exposure score, functional + attack test suites, direct `java` start | XINIT-30, XWIKI-25659 |
 | [6](phases/phase-6-packaging-and-migration.md) | Packaging + migration | `make install`, `.deb`, 1.3 config migration, docs on xwiki.org, release 2.0.0 | XINIT-6, 13, 32 |
 
