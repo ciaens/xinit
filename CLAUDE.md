@@ -32,7 +32,8 @@ metrics for Prometheus (Phase 3). Phase 4 (containers) is in progress: the profi
 `container/examples/xwiki-health.Dockerfile`; `xinit report` works in a container;
 `container/Dockerfile` is the image of xinit for a sidecar, on Alpine; `xinit run` runs
 `xinit watch` there, which restarts XWiki on request (`CONTAINER_RESTART=signal`), with the
-example `container/examples/compose.yaml`.
+example `container/examples/compose.yaml`. `container/examples/k8s.yaml` is an example for
+Kubernetes that no test runs: Kubernetes is not supported yet.
 
 Load the XWiki plugin from https://github.com/xwiki/xwiki-dev-llm (clone it, then
 `claude plugin marketplace add <clone>` and `claude plugin install xwiki@xwiki-dev-llm`). It holds
@@ -207,6 +208,11 @@ These are verified on XWiki 18.9.0 / 17.10 with the Debian packages. The details
 - bash runs a signal trap once the command in the foreground has ended, and, killed by
   `SIGTERM` while it waits for one, does not run its `EXIT` trap: `xinit run` lets a run end.
 - Docker and compose restart nothing when a container is unhealthy.
+- `docker images` shows the compressed and the unpacked size of an image added up when Docker
+  stores its images with containerd: the layers of a manifest tell what a pull costs.
+- k3s 1.34 starts in a container of this session (`rancher/k3s`, `--privileged`), and its API
+  server answers a dry run, but no pod starts there. Kubernetes 1.35 and later refuse
+  cgroup v1.
 - `jattach <pid> threaddump` prints two lines of its own before the dump, and waits for ever on
   a JVM stopped with `kill -STOP`. `jcmd <pid> Thread.print` prints `<pid>:` first.
 - A unit test never asks a real JVM: `jattach` and `jcmd` are fakes that fail, unless a test

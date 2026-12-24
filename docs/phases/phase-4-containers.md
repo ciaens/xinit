@@ -55,8 +55,8 @@ Taken with the project lead before the work started:
   JVM, and the restart policy of Docker does the rest. Kubernetes has its liveness probe.
 - **No `xinit serve`** (an HTTP endpoint for probes and metrics) in this phase: it needs
   another tool and a listening port, and exec probes cover the in-container case.
-- **The Kubernetes example is validated against its schema only**: no cluster runs in the
-  tests.
+- **The Kubernetes example is validated against its schema only**, by hand: no cluster runs in
+  the tests, and Kubernetes is not supported yet.
 - **XINIT-7 comes here**: on a host, `xinit setup` installs a logrotate snippet when XWiki logs
   to a file. Nothing in containers: the official image rotates its own log.
 - **The tests use the official image as it is**, not provisioned: the Distribution Wizard is
@@ -114,7 +114,8 @@ while coding:
 ### 4.4 `xinit run` and the compose example (done)
 
 As [../containers.md](../containers.md#xinit-beside-xwiki) describes. Found while coding:
-- **The image of xinit is on Alpine**: 37 MB, 19 MB compressed, in place of 323 MB on Debian.
+- **The image of xinit is on Alpine**: 11 MB to pull and 26 MB unpacked, in place of 323 MB on
+  Debian.
   xinit needed two changes to run there: grep 3.12 warns of a backslash before a slash, and
   musl words a name that does not resolve in its own way. The clients of the databases are a
   build argument.
@@ -129,8 +130,18 @@ As [../containers.md](../containers.md#xinit-beside-xwiki) describes. Found whil
   installation in sight, and nothing to check.
 - **What `xinit watch` records goes to the output of the container** under `xinit run`.
 
-### 4.5 The Kubernetes example
-- `container/examples/k8s.yaml`: the probes and the sidecar.
+### 4.5 The Kubernetes example (done)
+
+`container/examples/k8s.yaml`, as [../containers.md](../containers.md#kubernetes) describes.
+Decided with the project lead while coding: **Kubernetes is not supported yet.** The manifest
+and a few lines of documentation make xinit ready for it; no test runs it.
+- It was validated against the schemas of Kubernetes 1.34 and by the API server of k3s in a
+  dry run, by hand. k3s starts on the machine of the sessions, but no pod does: the kubelet of
+  1.35 and later refuses cgroup v1, and 1.34 fails to create a pod sandbox there.
+- **xinit reaches the official image through a volume**: an init container copies it, and the
+  probe runs it there. No derived image is needed.
+- **The image of xinit is 11 MB to pull, 26 MB unpacked**: the 37 MB of step 4 was the sum of
+  the two, which Docker shows with the containerd image store.
 
 ### 4.6 Log rotation (XINIT-7)
 

@@ -227,6 +227,8 @@ _xinit_watch_decide() {
   elif [ "$failures" -lt "$after" ]; then
     XINIT_WATCH[REASON]=counting
     XINIT_WATCH[MESSAGE]="${XINIT_WATCH[FAILED]} failed: run $failures of $after before a restart"
+    xinit_act_can_restart ||
+      XINIT_WATCH[MESSAGE]="${XINIT_WATCH[FAILED]} failed: run $failures of $after before it is told"
   elif ! xinit_act_can_restart; then
     # Said once, until a healthy run: ESCALATED remembers it, as for restarts that did not help.
     XINIT_WATCH[REASON]=no-restart

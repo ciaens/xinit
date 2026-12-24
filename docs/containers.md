@@ -7,7 +7,8 @@ whether XWiki is healthy, and that runtime acts. How xinit finds XWiki there is 
 What exists: the health check of the container of XWiki; the report, from that container or
 from another one; and xinit in a container of its own beside XWiki, a sidecar, which checks
 XWiki every minute, tells when it fails, and restarts it if asked to, with an example for
-compose. The example for Kubernetes is not written yet.
+compose. For Kubernetes there is an example manifest, which no test runs: it is a start, not
+something xinit supports yet.
 
 ## The health check
 
@@ -92,7 +93,8 @@ where xinit runs:
 docker build -f container/Dockerfile -t xinit .
 ```
 
-- **It weighs 37 MB**, 19 MB compressed: Alpine is 13 of them, `curl` with its TLS library 8.
+- **It weighs 11 MB to pull**, 26 MB once unpacked: Alpine is 9 of these, `curl` with its TLS
+  library 8. Docker shows the sum of the two, 37 MB, when it stores its images with containerd.
 - **It has no client of a database**: the two weigh more than all the rest (PostgreSQL 3 MB,
   MariaDB 36 MB). Without one the db check tells whether the port answers, and the report has
   no database section. To add them:
@@ -191,6 +193,30 @@ Verified with the official image `xwiki:lts-postgres-tomcat`, with a run every 1
 log and stopped the JVM, Docker had started XWiki again, and xinit found it healthy once it
 answered. Without the setting, the same freeze gave one notification and one report, and
 XWiki was left as it was.
+
+### Kubernetes
+
+[`container/examples/k8s.yaml`](../container/examples/k8s.yaml) is a StatefulSet for XWiki with
+xinit, and its Service. **It is an example to start from: no test runs it, and it was never
+run on a cluster.**
+
+- **The liveness probe of XWiki is `xinit check --health`.** An init container copies xinit
+  into a volume that the container of XWiki mounts: the official image has all xinit needs.
+- **xinit runs beside, in the same pod** (`shareProcessNamespace: true`), with `xinit run`: it
+  tells that XWiki fails, with a report, and restarts nothing. Kubernetes restarts the
+  container when the probe has failed five times, two minutes after xinit made its report.
+- **A maintenance** set in the container of xinit is read by the probe, through the volume of
+  the state of xinit.
+- **The readiness probe is not xinit**: the REST API of XWiki answers.
+- Not in the example: the database, the way in from outside, and an image of xinit, which is
+  published nowhere.
+
+What was checked: the manifest is valid for the schemas of Kubernetes 1.34 (kubeconform, strict),
+and the API server of k3s 1.34 accepts it in a dry run. The same layout made by hand with
+Docker (a shared PID namespace and network, xinit copied into the official image) gave a
+healthy probe, an unhealthy one 10 seconds after the JVM was frozen, a healthy one during a
+maintenance set beside, and a report with three thread dumps and the sockets of XWiki. What
+Kubernetes itself does with it was not.
 
 ### By hand
 
