@@ -158,10 +158,36 @@ On a host, `xinit setup` gives the log file that `LOG_SOURCE` names to logrotate
   root, it would create its files there as root.
 - **Nothing in containers**: setup is for a host with systemd.
 
+### 4.7 Review (done)
+
+Two independent reviews of the whole phase, then these changes:
+- **A failure that was told is not a restart that did not help**: once `CONTAINER_RESTART` is
+  set, the next run restarts an XWiki that xinit had only told to fail.
+- **A heap error in the log file is told** also when the journal of the host cannot be read.
+- **`xinit setup` gives the periodic job the group that reads the log file**, or warns.
+- **A run of `xinit watch` under `xinit run` has 15 minutes**, and a signal that comes just
+  before the pause ends the loop at once.
+- **The JVM that xinit stops is still the one it checked**: a JVM that ended during the report
+  gets no signal.
+- **In a pod, the JVM of another container is not taken for the one of XWiki.**
+- **A directory is root's alone when each directory above it is**; the reading of a log file
+  has a size and a time limit, and is never done with the group of root.
+- **The docs say that a sidecar in the PID namespace of XWiki and XWiki trust each other**,
+  that xinit needs the time zone of XWiki, and that a sidecar which shares nothing sets
+  `ACT_ON=http`.
+
+Known, and left as they are:
+- `xinit run` is not tested with a signal during a run: the compose test stops it during a
+  pause.
+- In a log file, an error that the JVM prints before XWiki logs its first dated line has no
+  date, and is not counted.
+
 ## Acceptance
 - `docker compose up` with the example gives an XWiki that xinit watches, and finds healthy.
 - `docker kill -s STOP` on the JVM gives `unhealthy` within the configured retries. A JVM that
   is stopped gives no thread dump: the report of the sidecar holds one taken through the shared
   PID namespace on a JVM that runs.
+- On a host, a log file that `LOG_SOURCE` names is rotated by logrotate, as the owner of its
+  directory, and logrotate reports no error with the entry of xinit.
 - None of the container modes tries `systemctl`, or needs an added capability. A thread dump
   with `jattach` makes the JVM open a socket in its own `/tmp`.

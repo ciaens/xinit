@@ -74,8 +74,17 @@ _xinit_container_find() {
   XINIT_INSTALL_PREFIX=""
   if webapp="$(_xinit_container_webapp "")"; then
     _XINIT_CONTAINER_WEBAPP="$webapp"
-    # Its JVM is the first process of the container, or one that an init process started.
-    read -r _XINIT_CONTAINER_PID < <(_xinit_container_java_pids) || true
+    # Its JVM is the first process of the container, or one that an init process started. Not
+    # the JVM of another container that shares its processes with this one: that one has
+    # another root.
+    while read -r pid; do
+      if [ -e "${XINIT_ROOT:-}/proc/$pid/root/" ] &&
+        [ ! "${XINIT_ROOT:-}/proc/$pid/root/" -ef "${XINIT_ROOT:-}/" ]; then
+        continue
+      fi
+      _XINIT_CONTAINER_PID="$pid"
+      break
+    done < <(_xinit_container_java_pids)
     return 0
   fi
   while read -r pid; do

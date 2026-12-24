@@ -84,6 +84,41 @@ jvm_stops_on() {
   [ -z "$(signals)" ]
 }
 
+@test "S-CONT-06 watch: once restarts are asked for, an XWiki that was told to fail is restarted" {
+  failing
+  watch_at 0
+  watch_at 60
+  watch_at 120
+  [ "$(w reason)" = no-restart ]
+  [ "$(notified)" = failing ]
+  # The administrator answers the notification: the failure that was told is no restart that
+  # did not help.
+  set_conf CONTAINER_RESTART=signal
+  jvm_stops_on TERM
+  watch_at 180
+  [ "$status" -eq 0 ]
+  [ "$(w action)" = restart ]
+  [ "$(w reason)" = threshold ]
+  [ "$(w restart_ok)" = True ]
+  [[ "$(signals)" == *"-s TERM 115"* ]]
+}
+
+@test "S-CONT-06 watch: a JVM that ended during the report gets no signal" {
+  set_conf CONTAINER_RESTART=signal
+  failing
+  watch_at 0
+  watch_at 60
+  # The thread dumps are asked with a signal: the JVM is gone by then, and what runs the
+  # container starts XWiki again.
+  fake kill "rm -f '$PROC/115/comm'"
+  watch_at 120
+  [ "$status" -eq 0 ]
+  [ "$(w action)" = restart ]
+  [ "$(w restart_ok)" = True ]
+  [[ "$(signals)" != *TERM* ]]
+  [[ "$(signals)" != *KILL* ]]
+}
+
 @test "S-CONT-06 watch: a dry run says that nothing would be restarted" {
   failing
   watch_at 0
@@ -213,6 +248,16 @@ logged() {
   [ "$(logged "notification (failing): ")" = 1 ]
   [ "$(logged "report stored in ")" = 1 ]
   [ -z "$(calls logger)" ]
+}
+
+@test "S-CONT-07 run: a run of watch has a time limit, and one that was stopped is told" {
+  run --separate-stderr "$XINIT" run --count 1
+  [ "$status" -eq 0 ]
+  [[ "$(calls timeout)" == "-k 30 900 $XINIT -i default watch"* ]]
+  FAKE_RUN_TIMEOUT=1 run --separate-stderr "$XINIT" run --count 2
+  [ "$status" -eq 124 ]
+  [ "$(logged "a run of xinit watch did not end in 15m and was stopped")" = 2 ]
+  [ "$(pauses 60)" = 1 ]
 }
 
 @test "S-CONT-07 run: a healthy XWiki leaves nothing in the output but the start" {

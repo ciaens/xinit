@@ -218,7 +218,13 @@ use_fixture() {
 
   # timeout <seconds> bash -c <open a TCP connection> _ <host> <port>: the database port probe.
   # timeout <seconds> <any other command>: that command.
+  # timeout -k <seconds> <seconds> <command>: the same, as xinit run limits a run of xinit watch;
+  # with FAKE_RUN_TIMEOUT=1 the command took too long: it is not run.
   fake timeout '
+    if [ "$1" = -k ]; then
+      [ -z "${FAKE_RUN_TIMEOUT:-}" ] || exit 124
+      shift 2
+    fi
     if [ "$2" != bash ]; then
       shift
       exec "$@"

@@ -186,6 +186,53 @@ logrotate_says() { printf '%s\n' "$@" >"$FAKEBIN/logrotate.out"; }
   [ ! -e "$XINIT_ROOT/etc/logrotate.d" ]
 }
 
+@test "S-SETUP-04 setup: a directory of root under the directory of another user is not root's alone" {
+  local before
+  : >"$XINIT_CONF_DIR/xinit.conf"
+  set_up --dry-run
+  before="$(warnings)"
+  printf 'LOG_SOURCE=file:%s\n' "$LOG" >"$XINIT_CONF_DIR/xinit.conf"
+  # /opt/tomcat belongs to the user of Tomcat, who decides what /opt/tomcat/logs is.
+  FAKE_OTHER_DIR="$XINIT_ROOT/opt/tomcat" set_up
+  [ "$status" -eq 0 ]
+  [ -z "$(change_of "$SNIPPET")" ]
+  [ "$(warnings)" = $((before + 1)) ]
+  [ ! -e "$XINIT_ROOT$SNIPPET" ]
+}
+
+@test "S-SETUP-04 setup: logrotate never works with the group of root" {
+  # The directory of the log belongs to the user of Tomcat, and to the group of root.
+  export FAKE_OTHER_OWNER="tomcat root"
+  fake id 'case "$1" in -u) echo 0 ;; -gn) echo tomcat ;; *) echo root ;; esac'
+  set_up
+  [ "$(change_of "$SNIPPET")" = create ]
+  [[ "$(directives)" == "$LOG { su tomcat tomcat daily "* ]]
+
+  # A user whose group is the one of root: nothing to work as.
+  fake id 'case "$1" in -u) echo 0 ;; *) echo root ;; esac'
+  set_up
+  [ "$(change_of "$SNIPPET")" = remove ]
+  [ ! -e "$XINIT_ROOT$SNIPPET" ]
+}
+
+@test "S-SETUP-04 setup: the periodic job is given the group that reads the log file, or setup says it cannot read it" {
+  local before
+  unset FAKE_OTHER_DIR
+  set_up --dry-run
+  before="$(warnings)"
+  # Readable by its group only, as what a Tomcat installed by hand writes.
+  chmod 640 "$XINIT_ROOT$LOG"
+  FAKE_GROUP=tomcat set_up
+  [ "$status" -eq 0 ]
+  [ "$(warnings)" = "$before" ]
+  grep -q '^SupplementaryGroups=.*tomcat' "$XINIT_ROOT/etc/systemd/system/xinit-watch@default.service"
+  # By its owner only: the job cannot be given that.
+  chmod 600 "$XINIT_ROOT$LOG"
+  FAKE_GROUP=tomcat set_up
+  [ "$status" -eq 0 ]
+  [ "$(warnings)" = $((before + 1)) ]
+}
+
 @test "S-SETUP-04 setup: the entry of another instance is not one that --undo removes" {
   set_up
   [ -e "$XINIT_ROOT$SNIPPET" ]

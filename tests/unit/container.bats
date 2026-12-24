@@ -99,6 +99,18 @@ result() {
   expect JVM_PID 7
 }
 
+@test "S-CONT-01 layout: the JVM of another container that shares its processes is not taken for XWiki's" {
+  # A pod: the JVM of another container comes first, and has another root.
+  echo pause >"$XINIT_ROOT/proc/1/comm"
+  mkdir -p "$XINIT_ROOT/proc/7/root" "$XINIT_ROOT/proc/115"
+  echo java >"$XINIT_ROOT/proc/7/comm"
+  echo java >"$XINIT_ROOT/proc/115/comm"
+  ln -s "$XINIT_ROOT" "$XINIT_ROOT/proc/115/root"
+  layout
+  [ "$status" -eq 0 ]
+  expect JVM_PID 115
+}
+
 @test "layout: an image that does not keep the log in a file has no log source" {
   rm -f "$DATA/logs/xwiki.log"
   layout
@@ -292,6 +304,11 @@ result() {
   # Only the kernel's and systemd's messages are read from the journal.
   [[ "$(calls journalctl)" == *"_TRANSPORT=kernel"* ]]
   [[ "$(calls journalctl)" != *" -u "* ]]
+  # A journal that cannot be read does not hide the error that the log file tells.
+  FAKE_JOURNAL_DENIED=1 check oom
+  result oom crit heap
+  [ "$(of oom metrics.heap_errors)" = 1 ]
+  [ -z "$(of oom metrics.kernel_kills)" ]
   # A kill by the kernel is found there.
   : >"$XINIT_ROOT/var/log/tomcat10/catalina.out"
   echo "tomcat10.service: A process of this unit has been killed by the OOM killer." \
@@ -299,4 +316,7 @@ result() {
   FAKE_JOURNAL_SYSTEM="$BATS_TEST_TMPDIR/systemd.txt" check oom
   result oom warn kernel
   [ "$(of oom metrics.kernel_kills)" = 1 ]
+  # Without an error in the log file, a journal that cannot be read is said.
+  FAKE_JOURNAL_DENIED=1 check oom
+  result oom unknown no-access
 }

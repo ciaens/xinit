@@ -84,12 +84,16 @@ setup gives it to logrotate:
   nothing, and removes what it gave.
 - **`copytruncate`**: the JVM keeps its file open, so logrotate copies it, then empties it.
   XWiki is not restarted. What the JVM writes between the copy and the emptying is lost.
-- **`su`**: when the directory of the log is not root's alone, logrotate works there as its
-  owner and its group. Root writes nothing in it.
+- **`su`**: when the directory of the log, or one above it, is not root's alone, logrotate
+  works there as the owner of that directory and its group, and never with the group of root.
+  Root writes nothing in it. A directory of root under the directory of another user gets no
+  entry: that user decides what is at its path.
 - **Never twice**: logrotate refuses a file that two entries name, and says so every day. Setup
   asks logrotate what it already rotates (`logrotate -d`, which changes nothing): it adds
   nothing for a file that has an entry, as the `catalina.out` of the Debian package of Tomcat,
   and removes its own when another one appears.
+- The periodic job has to read the log file, for its oom check: setup gives it the group that
+  may, and warns when no group may.
 - Setup writes nothing, and warns, when logrotate is not installed, when `/etc/logrotate.d` is
   not root's alone, when the directory of the log is root's but others can write in it, and
   when the path has a space, a quote or a wildcard, which a logrotate file reads in its own way.
@@ -170,7 +174,7 @@ One run:
 | `MAX_RESTARTS_WINDOW` | `1h` | |
 | `RESTART_CMD` | | replaces `systemctl restart <UNIT>`; split on spaces, run without a shell, and its output is not read |
 | `CONTAINER_RESTART` | `no` | in a container: `signal` stops the JVM, for what runs the container to start XWiki again; see [containers.md](containers.md#when-xwiki-fails) |
-| `RUN_INTERVAL` | `1min` | the pause of `xinit run`, which runs `xinit watch` in a container |
+| `RUN_INTERVAL` | `1min` | the pause of `xinit run`, which runs `xinit watch` in a container, and stops a run after 15 minutes |
 
 What never causes a restart:
 - a `warn`: a starting or slow XWiki, a kill by the kernel's OOM killer;

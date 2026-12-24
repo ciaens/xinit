@@ -74,7 +74,9 @@ whatever runs the container restarts it. It is detected where systemd does not r
 - A sidecar reads the files of XWiki through `/proc/<pid>/root`, which the kernel opens to the
   user of the JVM only: root, with the official image. No added capability is needed.
 - A sidecar that shares nothing runs the checks that the network answers: set
-  `CHECKS="http rest db"`. The others are `unknown`, and say why.
+  `CHECKS="http rest db"`. The others are `unknown`, and say why. For `xinit watch` there, set
+  `ACT_ON=http` too: it also runs the checks of `ACT_ON`, and is never healthy with one that
+  cannot tell.
 
 A user who may not read `server.xml` or `hibernate.cfg.xml` gets `unknown` for the keys read from
 them. Set those keys in the configuration.

@@ -156,6 +156,11 @@ dumps_in_output_are() { [ "$(dumps_in_output)" -eq "$1" ]; }
 
 # The last test: it looks at what all the others left.
 @test "S-CONT-01 xinit never called systemd in the container" {
-  run in_xwiki cat /tmp/systemd.calls
-  [ "$status" -ne 0 ]
+  # The container is there, with no trace of a call.
+  run in_xwiki sh -c 'test -x /usr/local/bin/systemctl && test ! -e /tmp/systemd.calls'
+  [ "$status" -eq 0 ]
+  # And a call would have left one.
+  run in_xwiki sh -c 'systemctl is-active x && cat /tmp/systemd.calls'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"systemctl is-active x"* ]]
 }

@@ -39,8 +39,11 @@ spec:
       labels:
         app.kubernetes.io/name: xwiki
     spec:
-      # xinit sees the JVM of XWiki, and reads the files of XWiki through it.
+      # xinit sees the JVM of XWiki, and reads the files of XWiki through it. The two
+      # containers trust each other: see docs/containers.md.
       shareProcessNamespace: true
+      # Nothing here talks to the API of Kubernetes.
+      automountServiceAccountToken: false
       # XWiki takes its time to stop, and xinit ends the run in progress.
       terminationGracePeriodSeconds: 120
       initContainers:

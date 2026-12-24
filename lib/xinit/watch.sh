@@ -47,7 +47,8 @@ XINIT_WATCH_STUCK=1200
 # The state of the instance, as stored: FAILURES, FAILED, RESULTS (check:status:reason of the
 # last run), LAST_RUN, LAST_RESTART, RESTARTS (the times of the restarts in the window),
 # ESCALATED, UNKNOWNS (the runs in a row in which a check could not tell), BLIND (when that was
-# notified), METRICS_FAILED (1 when the file of the metrics could not be written).
+# notified), TOLD (when a failure that xinit does not repair was notified), METRICS_FAILED (1
+# when the file of the metrics could not be written).
 declare -gA XINIT_WATCH_STATE=()
 # This run: ACTION (none, restart), REASON, FAILED (the failed checks, with their reasons),
 # FAILED_CHECKS (their names), UNKNOWN and UNKNOWN_CHECKS (the same for the checks that could
@@ -64,7 +65,7 @@ _xinit_watch_state_load() {
   local rc=0 key time times=""
   xinit_state_read "$(xinit_watch_state_file)" XINIT_WATCH_STATE || rc=$?
   [ "$rc" -ne 2 ] || return 1
-  for key in FAILURES LAST_RUN LAST_RESTART ESCALATED UNKNOWNS BLIND METRICS_FAILED; do
+  for key in FAILURES LAST_RUN LAST_RESTART ESCALATED UNKNOWNS BLIND TOLD METRICS_FAILED; do
     if [[ "${XINIT_WATCH_STATE[$key]-}" =~ ^[0-9]{1,12}$ ]]; then
       XINIT_WATCH_STATE[$key]="$((10#${XINIT_WATCH_STATE[$key]}))"
     else
@@ -90,6 +91,7 @@ _xinit_watch_state_save() {
     "ESCALATED=${XINIT_WATCH_STATE[ESCALATED]}" \
     "UNKNOWNS=${XINIT_WATCH_STATE[UNKNOWNS]}" \
     "BLIND=${XINIT_WATCH_STATE[BLIND]}" \
+    "TOLD=${XINIT_WATCH_STATE[TOLD]}" \
     "METRICS_FAILED=${XINIT_WATCH_STATE[METRICS_FAILED]}"
 }
 
@@ -187,6 +189,7 @@ _xinit_watch_decide() {
       XINIT_WATCH_STATE[ESCALATED]=0
       XINIT_WATCH_STATE[UNKNOWNS]=0
       XINIT_WATCH_STATE[BLIND]=0
+      XINIT_WATCH_STATE[TOLD]=0
       XINIT_WATCH[REASON]=healthy
       XINIT_WATCH[MESSAGE]="no check that counts has failed"
       return 0
@@ -230,11 +233,12 @@ _xinit_watch_decide() {
     xinit_act_can_restart ||
       XINIT_WATCH[MESSAGE]="${XINIT_WATCH[FAILED]} failed: run $failures of $after before it is told"
   elif ! xinit_act_can_restart; then
-    # Said once, until a healthy run: ESCALATED remembers it, as for restarts that did not help.
+    # Said once, until a healthy run. Not as ESCALATED: no restart was tried, and one is, in
+    # the next run, once the configuration allows it.
     XINIT_WATCH[REASON]=no-restart
     XINIT_WATCH[MESSAGE]="${XINIT_WATCH[FAILED]} failed in $failures runs in a row: xinit restarts nothing in a container unless told to (CONTAINER_RESTART)"
-    if [ "${XINIT_WATCH_STATE[ESCALATED]}" -eq 0 ]; then
-      XINIT_WATCH_STATE[ESCALATED]="$now"
+    if [ "${XINIT_WATCH_STATE[TOLD]}" -eq 0 ]; then
+      XINIT_WATCH_STATE[TOLD]="$now"
       XINIT_WATCH[FAILING]=1
     fi
   elif [ "${XINIT_WATCH_STATE[ESCALATED]}" -gt 0 ]; then

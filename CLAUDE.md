@@ -27,8 +27,8 @@ hardening.
 What exists: `xinit layout` and `xinit check` (Phase 1), which only read, `xinit maint`,
 `xinit watch` and `xinit setup` (Phase 2), with the commands the installed units run (`act`,
 `notify`, `warmup`), `xinit report` with the notifications by mail and to a webhook, and the
-metrics for Prometheus (Phase 3). Phase 4 (containers) is in progress: the profile `container`,
-`LOG_SOURCE=file:` and `xinit check --health` exist, with the example image
+metrics for Prometheus (Phase 3). Phase 4 (containers) added the profile `container`,
+`LOG_SOURCE=file:` and `xinit check --health`, with the example image
 `container/examples/xwiki-health.Dockerfile`; `xinit report` works in a container;
 `container/Dockerfile` is the image of xinit for a sidecar, on Alpine; `xinit run` runs
 `xinit watch` there, which restarts XWiki on request (`CONTAINER_RESTART=signal`), with the
@@ -89,7 +89,9 @@ tests/fixtures/collect.sh                       # rebuild tests/fixtures/ from t
     xinit may have that name.
   - A function called as `$(…)` runs in a subshell: a variable it sets is lost.
   - A log file is read with `xinit_logfile_tail`: as root, in the directory of another user,
-    it reads as that user.
+    it reads as that user, never with the group of root, and not for ever.
+  - A directory is root's alone when each directory above it is too (`xinit_path_is_roots`):
+    else who owns one above decides what is at its path.
   - Root never writes in a directory that belongs to another user: a command that has to write
     there runs again as that user (`xinit_state_become_owner`). A state file is written with
     `xinit_state_write` and read with `xinit_state_read`, never sourced.

@@ -79,6 +79,8 @@ reports() { in_xinit sh -c 'ls /var/lib/xinit/default/reports 2>/dev/null | wc -
   said_once "watching XWiki every 10s"
   [ "$(said "notification (")" = 0 ]
   [ "$(reports)" = 0 ]
+  # The example gives xinit no capability and no privilege.
+  [ "$(docker inspect -f '{{.HostConfig.CapAdd}} {{.HostConfig.Privileged}}' "$XINIT")" = "[] false" ]
 }
 
 @test "S-CONT-06 by default xinit restarts nothing: a frozen JVM is told once, with a report" {

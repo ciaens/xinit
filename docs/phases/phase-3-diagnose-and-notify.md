@@ -145,7 +145,7 @@ Found while coding:
   node_exporter follows the link, and reports one that leads to nothing as an error: setup
   starts one run of the job before it makes the link.
 
-### 3.4 Logs (XINIT-7) (not done)
+### 3.4 Logs (XINIT-7) (done in Phase 4)
 - Debian packages log to the journal or `/var/log/xwiki`, so nothing to rotate.
 - For WAR installs writing `catalina.out`, `xinit setup` could install a logrotate snippet with
   `copytruncate`. Left out of this phase, as decided above: it came with

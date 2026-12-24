@@ -105,6 +105,9 @@ docker build -f container/Dockerfile -t xinit .
 - **The sidecar runs as the user of the JVM**, root with the official image: the kernel then
   lets it read the files of XWiki through `/proc/<pid>/root`, and `jattach` ask the JVM. It
   needs no added capability.
+- **It needs the time zone of XWiki**: the dates of the log file are read in the time zone of
+  xinit. Both images use UTC: when `TZ` is set for XWiki, set the same for xinit, or the oom
+  check takes an old error for a new one.
 - **Its settings are variables of the container**: `XINIT_BASE_URL`, the URL of XWiki, since
   `localhost` is not XWiki there, and `XINIT_PROFILE=container`, with which xinit also checks
   an XWiki whose JVM is gone.
@@ -125,6 +128,13 @@ Docker does not start it again.
 The compose example uses the third: a container that sleeps, as the pause container of a pod
 of Kubernetes. After a restart of Docker, the three come back in the right order.
 
+**The two containers trust each other.** What lets xinit read the files of XWiki lets XWiki
+read those of xinit: with one PID namespace and one user, each side reaches the files and the
+environment of the other through `/proc`, and can signal its processes. A sidecar that shares
+the PID namespace is no barrier against an XWiki that was taken over: what xinit holds there,
+the credentials of the notifications and its reports, is then within reach. A sidecar that
+shares nothing keeps them apart, and only checks what the network shows.
+
 ### `xinit run`
 
 ```bash
@@ -138,6 +148,8 @@ every `RUN_INTERVAL` (a minute), each time as a process of its own.
   (`docker compose logs xinit`): each failed run, each notification, the report that was
   stored, the first healthy run after failures. A healthy run says nothing.
 - **A run that fails does not end the loop**: the log says with which status it ended.
+- **A run that does not end in 15 minutes is stopped**, as systemd does on a host, and the log
+  says so: a volume that no longer answers does not end the watch.
 - **It stops with `SIGTERM`**, once the run in progress has ended: a run that makes a report
   can take a minute or two, so give the container that time (`stop_grace_period`).
 - **Its state has to be kept**: `/var/lib/xinit` is a volume. It holds the count of the failed

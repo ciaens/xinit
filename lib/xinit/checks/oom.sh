@@ -158,23 +158,26 @@ xinit_check_oom() {
     cgroup="$(xinit_systemctl_show "$unit" ControlGroup)" || cgroup=""
     [ -n "$cgroup" ] || cgroup="/system.slice/$unit"
     pattern="task_memcg=$(_xinit_regex_quote "$cgroup")(,|\$)"
-    if ! _xinit_journal --since "-${window}s" _TRANSPORT=kernel + _PID=1; then
+    if _xinit_journal --since "-${window}s" _TRANSPORT=kernel + _PID=1; then
+      log="$XINIT_JOURNAL_OUTPUT"
+      kernel="$(printf '%s\n' "$log" | grep -cE "$pattern")" || kernel=0
+      # systemd says it too, where it can tell (cgroup v2), in words that changed with systemd
+      # 259. One kill gives both messages: count it once.
+      pattern="^$(_xinit_regex_quote "$unit"): (A process of this unit has been killed by the OOM killer|The kernel OOM killer killed some processes in this unit)"
+      by_systemd="$(printf '%s\n' "$log" | grep -cE "$pattern")" || by_systemd=0
+      [ "$by_systemd" -gt "$kernel" ] && kernel="$by_systemd"
+      # And it keeps it as the result of a unit that it did not start again: whatever the
+      # words, and whatever control group the unit had.
+      if [ "$(xinit_systemctl_show "$unit" Result)" = oom-kill ]; then
+        down=" The unit is still down: systemd does not start it again unless its Restart= says so."
+        [ "$kernel" -gt 0 ] || kernel=1
+      fi
+    elif [ "$heap" -eq 0 ]; then
       xinit_result oom unknown no-access "the journal cannot be read: $XINIT_JOURNAL_ERROR"
       return 0
     fi
-    log="$XINIT_JOURNAL_OUTPUT"
-    kernel="$(printf '%s\n' "$log" | grep -cE "$pattern")" || kernel=0
-    # systemd says it too, where it can tell (cgroup v2), in words that changed with systemd 259.
-    # One kill gives both messages: count it once.
-    pattern="^$(_xinit_regex_quote "$unit"): (A process of this unit has been killed by the OOM killer|The kernel OOM killer killed some processes in this unit)"
-    by_systemd="$(printf '%s\n' "$log" | grep -cE "$pattern")" || by_systemd=0
-    [ "$by_systemd" -gt "$kernel" ] && kernel="$by_systemd"
-    # And it keeps it as the result of a unit that it did not start again: whatever the words,
-    # and whatever control group the unit had.
-    if [ "$(xinit_systemctl_show "$unit" Result)" = oom-kill ]; then
-      down=" The unit is still down: systemd does not start it again unless its Restart= says so."
-      [ "$kernel" -gt 0 ] || kernel=1
-    fi
+    # Else the log file told of heap errors: a check that cannot tell everything never hides
+    # the failure it found.
   fi
 
   metrics=("heap_errors=$heap")

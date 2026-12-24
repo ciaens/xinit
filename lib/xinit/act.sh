@@ -130,11 +130,15 @@ xinit_act_can_restart() {
 # and what runs the container starts it again: xinit does not. Returns 1 when the JVM is still
 # there, with the reason in XINIT_ACT_ERROR.
 _xinit_act_restart_signal() {
-  local pid="${XINIT_LAYOUT[JVM_PID]-}" waited=0
+  local pid="${XINIT_LAYOUT[JVM_PID]-}" waited=0 now_pid
   if [ -z "$pid" ]; then
     XINIT_ACT_ERROR="there is no JVM to stop: starting XWiki is up to what runs its container"
     return 1
   fi
+  # The report took its time. A JVM that ended meanwhile is stopped, which is what is wanted:
+  # whatever has its number now is not signalled.
+  now_pid="$(xinit_jvm_pid)" || now_pid=""
+  [ "$now_pid" = "$pid" ] || return 0
   if ! xinit_signal TERM "$pid"; then
     XINIT_ACT_ERROR="the JVM, process $pid, takes no signal from here: xinit has to be root, or the user of the JVM, where it sees its processes"
     return 1

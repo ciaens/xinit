@@ -220,14 +220,14 @@ as_other_user() {
   FAKE_DIR_OWNER=1000 run --separate-stderr "$XINIT" check --format json oom
   [ "$status" -eq 2 ]
   [ "$(json "d['results'][0]['reason']")" = heap ]
-  [[ "$(calls setpriv)" == "--reuid=1000 --regid=1000 --clear-groups -- tail "* ]]
+  [[ "$(calls setpriv)" == "--reuid=1000 --regid=1000 --clear-groups -- timeout 30 tail "* ]]
   # That user gets no terminal, and nothing of the environment of root.
   [[ "$(calls setsid)" == "--wait setpriv "* ]]
   rm -f "$FAKEBIN"/*.calls
   FAKE_DIR_OWNER=1000 report
   [ "$status" -eq 0 ]
   [ "$(section log)" = ok ]
-  [[ "$(calls setpriv)" == *"--reuid=1000 --regid=1000 --clear-groups -- tail -n 2000 -- "* ]]
+  [[ "$(calls setpriv)" == *"--reuid=1000 --regid=1000 --clear-groups -- timeout 30 tail -n 2000 -- "* ]]
 }
 
 @test "log file: root reads its own directly, and not one in a directory others can write in" {
@@ -244,6 +244,41 @@ as_other_user() {
   report
   [ "$status" -eq 0 ]
   [[ "$(section log)" == skipped:* ]]
+}
+
+@test "log file: root reads none in a directory of root that is under the directory of another user" {
+  as_other_user
+  cp "$FIXTURES/logfile/heap-oom-xwiki-log.txt" "$DATA/logs/xwiki.log"
+  # Who owns the directory above decides what is at the path of the log.
+  FAKE_OTHER_DIR="$DATA" run --separate-stderr "$XINIT" check --format json oom
+  [ "$status" -eq 3 ]
+  [ "$(json "d['results'][0]['reason']")" = no-access ]
+  [ -z "$(calls setpriv)" ]
+  [ -z "$(calls tail)" ]
+}
+
+@test "log file: root never reads with its own group, and what it reads has an end" {
+  as_other_user
+  fake tail 'exec /usr/bin/tail "$@"'
+  cp "$FIXTURES/logfile/heap-oom-xwiki-log.txt" "$DATA/logs/xwiki.log"
+  # The directory of the log belongs to another user and to the group of root.
+  fake id 'case "$1" in -u) echo 0 ;; -g) echo 998 ;; *) echo root ;; esac'
+  fake stat "
+    case \"\$*\" in
+      \"-L -c %u:%g \"*) echo 998:0 ;;
+      \"-L -c %u %a \"*) echo \"998 755\" ;;
+      *) exec /usr/bin/stat \"\$@\" ;;
+    esac"
+  run --separate-stderr "$XINIT" check --format json oom
+  [ "$status" -eq 2 ]
+  [[ "$(calls setpriv)" == "--reuid=998 --regid=998 --clear-groups -- timeout 30 tail "* ]]
+
+  # A user whose group cannot be told: nothing is read.
+  rm -f "$FAKEBIN"/*.calls
+  fake id 'case "$1" in -u) echo 0 ;; -g) exit 1 ;; *) echo root ;; esac'
+  run --separate-stderr "$XINIT" check --format json oom
+  [ "$status" -eq 3 ]
+  [ -z "$(calls setpriv)" ]
 }
 
 @test "log file: a user who is not root reads what that user may read" {

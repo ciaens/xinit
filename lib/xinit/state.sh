@@ -183,29 +183,60 @@ xinit_dir_is_roots() {
   [[ "$info" =~ ^0\ [0-7]?[0-7][0145][0145]$ ]]
 }
 
+# xinit_path_is_roots <path>: a directory that root alone can write in, as is each directory
+# above it: what the path names is then what root put there. A sticky directory above, as /tmp,
+# is fine: nobody replaces there what belongs to root.
+xinit_path_is_roots() {
+  local path="$1" info
+  [[ "$path" == /* ]] && xinit_dir_is_roots "$path" || return 1
+  path="${path%/}"
+  while [ -n "$path" ]; do
+    path="${path%/*}"
+    info="$(stat -L -c '%u %a' -- "${path:-/}" 2>/dev/null)" || return 1
+    [[ "$info" =~ ^0\ (1[0-7]{3}|[0-7]?[0-7][0145][0145])$ ]] || return 1
+  done
+  return 0
+}
+
+# The most that is read from a log file at once, and for how long: a log is not always one.
+XINIT_LOGFILE_MAX=16777216
+XINIT_LOGFILE_PATIENCE=30
+
 # xinit_logfile_tail <file> <tail argument>...: print the end of a log file, as tail does with
 # these arguments. Returns 1 when the file cannot be read.
 #
 # The directory of a log often belongs to the user XWiki runs as, and root opens nothing in the
 # directory of another user: it reads the file as that user, who gets no terminal and nothing of
-# the environment of root. What is in a directory of root that others can write in is not read
-# by root at all. The file has to be a file, not a link to one.
+# the environment of root, and never the group of root. What is in a directory of root that
+# others can write in, or under one, is not read by root at all. The file has to be a file, not
+# a link to one. The reading has an end: XINIT_LOGFILE_MAX bytes, XINIT_LOGFILE_PATIENCE seconds.
 xinit_logfile_tail() {
-  local file="$1" dir owner
+  local file="$1" dir owner uid gid rc=0 limit=()
   shift
   [ -f "$file" ] && [ ! -L "$file" ] || return 1
+  ! command -v timeout >/dev/null 2>&1 || limit=(timeout "$XINIT_LOGFILE_PATIENCE")
   dir="${file%/*}"
-  if [ "$(id -u)" = 0 ] && ! xinit_dir_is_roots "${dir:-/}"; then
+  if [ "$(id -u)" = 0 ] && ! xinit_path_is_roots "${dir:-/}"; then
     owner="$(stat -L -c '%u:%g' -- "${dir:-/}" 2>/dev/null)" || return 1
     [[ "$owner" =~ ^([0-9]+):([0-9]+)$ ]] || return 1
-    [ "${BASH_REMATCH[1]}" != 0 ] || return 1
+    uid="${BASH_REMATCH[1]}"
+    gid="${BASH_REMATCH[2]}"
+    [ "$uid" != 0 ] || return 1
+    if [ "$gid" = 0 ]; then
+      gid="$(id -g -- "$uid" 2>/dev/null)" && [[ "$gid" =~ ^[0-9]+$ ]] && [ "$gid" != 0 ] ||
+        return 1
+    fi
     command -v setpriv >/dev/null 2>&1 && command -v setsid >/dev/null 2>&1 || return 1
-    env -i "PATH=$PATH" setsid --wait setpriv --reuid="${BASH_REMATCH[1]}" \
-      --regid="${BASH_REMATCH[2]}" --clear-groups -- tail "$@" -- "$file" </dev/null 2>/dev/null
-    return
+    env -i "PATH=$PATH" setsid --wait setpriv --reuid="$uid" --regid="$gid" --clear-groups -- \
+      "${limit[@]}" tail "$@" -- "$file" </dev/null 2>/dev/null |
+      head -c "$XINIT_LOGFILE_MAX" || rc="${PIPESTATUS[0]}"
+  else
+    [ -r "$file" ] || return 1
+    "${limit[@]}" tail "$@" -- "$file" </dev/null 2>/dev/null |
+      head -c "$XINIT_LOGFILE_MAX" || rc="${PIPESTATUS[0]}"
   fi
-  [ -r "$file" ] || return 1
-  tail "$@" -- "$file" 2>/dev/null
+  # 141: the most was read, and tail was told to stop.
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 141 ]
 }
 
 # xinit_invoker: print the name of the user who runs this command, through sudo or not.

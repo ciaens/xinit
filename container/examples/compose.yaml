@@ -52,6 +52,9 @@ services:
       # With the profile set, xinit also checks an XWiki whose JVM is gone.
       XINIT_PROFILE: container
       XINIT_BASE_URL: http://xwiki:8080
+      # xinit reads the dates of the log of XWiki in its own time zone: when TZ is set for
+      # XWiki, set the same here.
+      #TZ: Europe/Paris
       # By default xinit restarts nothing. With this it stops the JVM of an XWiki that fails,
       # and the restart policy above starts XWiki again.
       #XINIT_CONTAINER_RESTART: signal
