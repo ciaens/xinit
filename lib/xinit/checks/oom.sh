@@ -130,7 +130,7 @@ xinit_check_oom() {
   fi
   if [ -n "$file" ]; then
     if ! _xinit_oom_file "${XINIT_ROOT:-}$XINIT_INSTALL_PREFIX$file" "$heap_window"; then
-      xinit_result oom unknown no-access "the log file $file cannot be read, or is not a file"
+      xinit_result oom unknown no-access "the log file $file cannot be read, is not a file, or is where root opens nothing: more than one user decides what is at its path"
       return 0
     fi
     lines="$XINIT_OOM_LINES"

@@ -315,6 +315,14 @@ oom_reason() { json "d['results'][0]['reason']"; }
   [ -z "$(calls setpriv)" ]
 }
 
+@test "log file: on a host, root reads no log named with .. in its path" {
+  host_log
+  printf 'LOG_SOURCE=file:/opt/tomcat/logs/../logs/catalina.out\n' >>"$XINIT_CONF_DIR/xinit.conf"
+  oom
+  [ "$status" -eq 3 ]
+  [ "$(oom_reason)" = no-access ]
+}
+
 @test "log file: what is read has an end, the last bytes of the file" {
   local lib size
   as_other_user

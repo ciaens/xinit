@@ -273,17 +273,17 @@ use_fixture() {
         owner=\"\${FAKE_DIR_OWNER:-0}\"
         case \"\${@: -1}\" in \"\${FAKE_OTHER_DIR:-/nonexistent}\") owner=998 ;; esac
         echo \"\$owner \$($real_stat -L -c %a \"\${@: -1}\")\" ;;
+      \"-L -c %u %U %G \"*)
+        case \"\${@: -1}\" in
+          \"\${FAKE_OTHER_DIR:-/nonexistent}\") echo \"998 \${FAKE_OTHER_OWNER:-tomcat adm}\" ;;
+          *) echo \"0 root root\" ;;
+        esac ;;
       \"-L -c %u \"*)
         case \"\${@: -1}\" in \"\${FAKE_OTHER_DIR:-/nonexistent}\") echo 998 ;; *) echo \"\${FAKE_DIR_OWNER:-0}\" ;; esac ;;
       \"-L -c %u:%g \"*)
         case \"\${@: -1}\" in \"\${FAKE_OTHER_DIR:-/nonexistent}\") echo 998:998 ;; *) echo \"\${FAKE_DIR_OWNER:-0}:\${FAKE_DIR_OWNER:-0}\" ;; esac ;;
       \"-L -c %U %G %a \"*)
         echo \"\${FAKE_CRED_OWNER:-root} \${FAKE_CRED_GROUP:-root} \$($real_stat -L -c %a \"\${@: -1}\")\" ;;
-      \"-L -c %U %G \"*)
-        case \"\${@: -1}\" in
-          \"\${FAKE_OTHER_DIR:-/nonexistent}\") echo \"\${FAKE_OTHER_OWNER:-tomcat adm}\" ;;
-          *) echo \"root root\" ;;
-        esac ;;
       \"-L -c %A %G \"*)
         info=\"\$($real_stat \"\$@\")\" || exit 1
         echo \"\${info%% *} \${FAKE_GROUP:-\${info#* }}\" ;;

@@ -130,7 +130,7 @@ xinit_act_can_restart() {
 # and what runs the container starts it again: xinit does not. Returns 1 when the JVM is still
 # there, with the reason in XINIT_ACT_ERROR.
 _xinit_act_restart_signal() {
-  local pid="${XINIT_LAYOUT[JVM_PID]-}" waited=0 now_pid
+  local pid="${XINIT_LAYOUT[JVM_PID]-}" waited=0 now_pid pid_file named
   if [ -z "$pid" ]; then
     XINIT_ACT_ERROR="there is no JVM to stop: starting XWiki is up to what runs its container"
     return 1
@@ -143,8 +143,16 @@ _xinit_act_restart_signal() {
     return 1
   fi
   if [ "$pid" = "${_XINIT_CONTAINER_PID-}" ] && [ "${_XINIT_CONTAINER_PID_SURE-true}" = false ]; then
-    XINIT_ACT_ERROR="nothing tells that the JVM, process $pid, is the one of this container: it gets no signal. Set PID_FILE"
-    return 1
+    # Unless the administrator named it.
+    pid_file="${XINIT_ROOT:-}${XINIT_CFG[PID_FILE]-}"
+    named=""
+    if [ -n "${XINIT_CFG[PID_FILE]-}" ] && [ -r "$pid_file" ]; then
+      read -r named <"$pid_file" || true
+    fi
+    if [ "$named" != "$pid" ]; then
+      XINIT_ACT_ERROR="nothing tells that the JVM, process $pid, is the one of this container: it gets no signal. Name it with PID_FILE"
+      return 1
+    fi
   fi
   if ! xinit_signal TERM "$pid"; then
     XINIT_ACT_ERROR="the JVM, process $pid, takes no signal from here: xinit has to be root, or the user of the JVM, where it sees its processes"

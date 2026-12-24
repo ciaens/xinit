@@ -89,7 +89,8 @@ setup gives it to logrotate:
   of root. Root writes nothing in it.
 - **No entry where nobody alone decides what is at the path of the log**: a directory of root
   under the directory of another user, two users on the way, a directory of root that others
-  can write in, or a link that someone else than root can change. A link that root made, as
+  can write in, a directory above where everyone creates what is missing, as `/tmp`, or a
+  link that someone else than root can change. A link that root made, as
   `/opt/tomcat` to the directory of a version, is fine. Setup warns, and asks for the real
   path.
 - **Never twice**: logrotate refuses a file that two entries name, and says so every day. Setup

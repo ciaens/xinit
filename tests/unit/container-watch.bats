@@ -132,10 +132,19 @@ jvm_stops_on() {
   [ "$(w action)" = restart ]
   [ "$(w restart_ok)" = False ]
   [[ "$(signals)" != *TERM* ]]
+  # Unless the administrator names it.
+  mkdir -p "$XINIT_ROOT/run"
+  echo 115 >"$XINIT_ROOT/run/xwiki.pid"
+  set_conf PID_FILE=/run/xwiki.pid
+  jvm_stops_on TERM
+  watch_at 1200
+  [ "$(w restart_ok)" = True ]
+  [[ "$(signals)" == *"-s TERM 115"* ]]
+  rm -f "$FAKEBIN"/jvm-gone "$FAKEBIN"/kill.calls "$XINIT_ROOT/run/xwiki.pid"
   # Its own JVM, whose root is the one of xinit, is stopped.
   ln -s "$XINIT_ROOT" "$PROC/115/root"
   jvm_stops_on TERM
-  watch_at 1200
+  watch_at 2400
   [ "$(w action)" = restart ]
   [ "$(w restart_ok)" = True ]
   [[ "$(signals)" == *"-s TERM 115"* ]]

@@ -271,7 +271,8 @@ _xinit_setup_logrotate() {
     XINIT_SETUP_WARNINGS+=("nothing rotates $file: its directory does not exist")
     return 0
   fi
-  if ! xinit_path_keeper "$dir" ||
+  # logrotate works there every day: who decides today has to decide tomorrow too.
+  if ! xinit_path_keeper "$dir" || [ "$XINIT_PATH_LASTING" = false ] ||
     { [ "$XINIT_PATH_KEEPER" = 0 ] && [ "$XINIT_PATH_OPEN" = true ]; }; then
     XINIT_SETUP_WARNINGS+=("nothing rotates $file: more than one user can change its directory or one above it, or a link in its path is not root's alone. Name the file by its real path")
     return 0
@@ -279,8 +280,10 @@ _xinit_setup_logrotate() {
   # Where another user decides, logrotate works as that user: root writes nothing there. That
   # user has to own the directory of the log, to write in it.
   if [ "$XINIT_PATH_KEEPER" != 0 ]; then
-    uid="$(stat -L -c '%u' -- "$dir" 2>/dev/null)" || uid=""
-    names="$(stat -L -c '%U %G' -- "$dir" 2>/dev/null)" || names=""
+    # Asked at once: the names are those of the directory that this user owns.
+    names="$(stat -L -c '%u %U %G' -- "$dir" 2>/dev/null)" || names=""
+    uid="${names%% *}"
+    names="${names#* }"
     user="${names%% *}"
     group="${names#* }"
     # Never with the group of root: with the group of that user.

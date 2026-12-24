@@ -221,6 +221,32 @@ logrotate_says() { printf '%s\n' "$@" >"$FAKEBIN/logrotate.out"; }
   [ "$(warnings)" = $((before + 1)) ]
 }
 
+@test "S-SETUP-04 setup: no entry for a log under a directory where everyone creates what is missing" {
+  local before
+  unset FAKE_OTHER_DIR
+  : >"$XINIT_CONF_DIR/xinit.conf"
+  set_up --dry-run
+  before="$(warnings)"
+  printf 'LOG_SOURCE=file:%s\n' "$LOG" >"$XINIT_CONF_DIR/xinit.conf"
+  # As /tmp: what root made there today is someone else's after a cleanup.
+  chmod 1777 "$XINIT_ROOT/opt"
+  set_up
+  [ "$status" -eq 0 ]
+  [ -z "$(change_of "$SNIPPET")" ]
+  [ "$(warnings)" = $((before + 1)) ]
+  # Nor under a directory of the user of Tomcat in which a group can write.
+  chmod 755 "$XINIT_ROOT/opt"
+  mkdir -p "$XINIT_ROOT/opt/tomcat/logs/today"
+  chmod 775 "$XINIT_ROOT/opt/tomcat/logs"
+  chmod 755 "$XINIT_ROOT/opt/tomcat/logs/today"
+  echo "a line" >"$XINIT_ROOT$LOG.today"
+  mv "$XINIT_ROOT$LOG.today" "$XINIT_ROOT/opt/tomcat/logs/today/catalina.out"
+  printf 'LOG_SOURCE=file:%s\n' /opt/tomcat/logs/today/catalina.out >"$XINIT_CONF_DIR/xinit.conf"
+  FAKE_DIR_OWNER=998 set_up
+  [ "$status" -eq 0 ]
+  [ -z "$(change_of "$SNIPPET")" ]
+}
+
 @test "S-SETUP-04 setup: logrotate never works with the group of root" {
   # The directory of the log belongs to the user of Tomcat, and to the group of root.
   export FAKE_OTHER_OWNER="tomcat root"

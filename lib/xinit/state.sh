@@ -185,33 +185,44 @@ xinit_dir_is_roots() {
 
 # Who decides what is at a path, as xinit_path_keeper found: XINIT_PATH_KEEPER is 0 for root,
 # else the one other user who owns the directory or one above it. XINIT_PATH_OPEN is true when
-# others than its owner can write in the directory, or in one above it.
+# others than its owner can write in the directory, or in one above it. XINIT_PATH_LASTING is
+# false when the answer may not hold tomorrow: a directory above is one where everyone creates
+# what is missing, as /tmp, or one of that user in which others can write.
 XINIT_PATH_KEEPER=""
 XINIT_PATH_OPEN=false
+XINIT_PATH_LASTING=true
 
 # _xinit_path_owners <directory> [leaf]: look at the directory, and at each one above it unless
 # "leaf" is given. Sets the two variables above. Returns 1 when two users other than root own
 # them, or when nobody can tell. A sticky directory above, as /tmp, is not open: nobody
 # replaces there what belongs to another.
+# shellcheck disable=SC2034  # XINIT_PATH_LASTING is read by setup
 _xinit_path_owners() {
   local path="${1%/}" info uid mode keeper=0 leaf=true
   local re_closed='^[0-7]?[0-7][0145][0145]$' re_sticky='^1[0-7][0-7][0-7]$'
   XINIT_PATH_KEEPER=""
   XINIT_PATH_OPEN=false
+  XINIT_PATH_LASTING=true
   while :; do
     info="$(stat -L -c '%u %a' -- "${path:-/}" 2>/dev/null)" || return 1
     [[ "$info" =~ ^([0-9]+)\ ([0-7]+)$ ]] || return 1
     uid="${BASH_REMATCH[1]}"
     mode="${BASH_REMATCH[2]}"
     if [[ ! "$mode" =~ $re_closed ]]; then
-      [ "$leaf" = false ] && [[ "$mode" =~ $re_sticky ]] || XINIT_PATH_OPEN=true
+      if [ "$leaf" = false ] && [[ "$mode" =~ $re_sticky ]]; then
+        XINIT_PATH_LASTING=false
+      else
+        XINIT_PATH_OPEN=true
+        [ "$leaf" = true ] || [ "$uid" = 0 ] || XINIT_PATH_LASTING=false
+      fi
     fi
     if [ "$uid" != 0 ]; then
       [ "$keeper" = 0 ] || [ "$keeper" = "$uid" ] || return 1
       keeper="$uid"
     fi
     leaf=false
-    [ -n "$path" ] && [ "${2:-}" != leaf ] || break
+    # XINIT_ROOT is the root of the file system, in a test.
+    [ "$path" != "${XINIT_ROOT:-}" ] && [ "${2:-}" != leaf ] || break
     path="${path%/*}"
   done
   XINIT_PATH_KEEPER="$keeper"
@@ -264,7 +275,8 @@ _xinit_path_real() {
 xinit_path_keeper() {
   XINIT_PATH_KEEPER=""
   XINIT_PATH_OPEN=false
-  [[ "$1" == /* ]] && [ -d "$1" ] || return 1
+  # A path with "..": what is opened later is found through a directory that is not looked at.
+  [[ "$1" == /* ]] && [[ "$1/" != */../* ]] && [ -d "$1" ] || return 1
   if [ "${XINIT_LAYOUT[PROFILE]-}" = container ]; then
     _xinit_path_owners "${1%/}" leaf
     return
