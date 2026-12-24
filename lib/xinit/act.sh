@@ -135,10 +135,17 @@ _xinit_act_restart_signal() {
     XINIT_ACT_ERROR="there is no JVM to stop: starting XWiki is up to what runs its container"
     return 1
   fi
-  # The report took its time. A JVM that ended meanwhile is stopped, which is what is wanted:
-  # whatever has its number now is not signalled.
+  # The report took its time. A JVM that ended meanwhile was not stopped by xinit, and whatever
+  # has its number now gets no signal.
   now_pid="$(xinit_jvm_pid)" || now_pid=""
-  [ "$now_pid" = "$pid" ] || return 0
+  if [ "$now_pid" != "$pid" ]; then
+    XINIT_ACT_ERROR="the JVM, process $pid, ended before xinit stopped it: starting XWiki is up to what runs its container"
+    return 1
+  fi
+  if [ "$pid" = "${_XINIT_CONTAINER_PID-}" ] && [ "${_XINIT_CONTAINER_PID_SURE-true}" = false ]; then
+    XINIT_ACT_ERROR="nothing tells that the JVM, process $pid, is the one of this container: it gets no signal. Set PID_FILE"
+    return 1
+  fi
   if ! xinit_signal TERM "$pid"; then
     XINIT_ACT_ERROR="the JVM, process $pid, takes no signal from here: xinit has to be root, or the user of the JVM, where it sees its processes"
     return 1
@@ -147,6 +154,8 @@ _xinit_act_restart_signal() {
   xinit_signal CONT "$pid" || true
   while xinit_signal 0 "$pid"; do
     if [ "$waited" -ge "$XINIT_ACT_STOP_PATIENCE" ]; then
+      now_pid="$(xinit_jvm_pid)" || now_pid=""
+      [ "$now_pid" = "$pid" ] || return 0
       xinit_signal KILL "$pid" || true
       sleep 2
       xinit_signal 0 "$pid" || return 0

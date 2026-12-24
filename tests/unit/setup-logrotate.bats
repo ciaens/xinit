@@ -200,6 +200,27 @@ logrotate_says() { printf '%s\n' "$@" >"$FAKEBIN/logrotate.out"; }
   [ ! -e "$XINIT_ROOT$SNIPPET" ]
 }
 
+@test "S-SETUP-04 setup: a link in the path of the log counts only when root alone can change it" {
+  local before
+  unset FAKE_OTHER_DIR
+  : >"$XINIT_CONF_DIR/xinit.conf"
+  set_up --dry-run
+  before="$(warnings)"
+  printf 'LOG_SOURCE=file:%s\n' "$LOG" >"$XINIT_CONF_DIR/xinit.conf"
+  # /opt/tomcat is a link to the directory of a version, as often: root made it.
+  mv "$XINIT_ROOT/opt/tomcat" "$XINIT_ROOT/opt/tomcat-10"
+  ln -s tomcat-10 "$XINIT_ROOT/opt/tomcat"
+  set_up
+  [ "$(change_of "$SNIPPET")" = create ]
+  [ "$(warnings)" = "$before" ]
+  [[ "$(directives)" == "$LOG { daily "* ]]
+  # The same link in a directory of another user leads where that user wants: no entry.
+  FAKE_OTHER_DIR="$XINIT_ROOT/opt" set_up
+  [ "$status" -eq 0 ]
+  [ "$(change_of "$SNIPPET")" = remove ]
+  [ "$(warnings)" = $((before + 1)) ]
+}
+
 @test "S-SETUP-04 setup: logrotate never works with the group of root" {
   # The directory of the log belongs to the user of Tomcat, and to the group of root.
   export FAKE_OTHER_OWNER="tomcat root"

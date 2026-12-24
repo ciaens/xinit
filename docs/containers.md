@@ -149,7 +149,8 @@ every `RUN_INTERVAL` (a minute), each time as a process of its own.
   stored, the first healthy run after failures. A healthy run says nothing.
 - **A run that fails does not end the loop**: the log says with which status it ended.
 - **A run that does not end in 15 minutes is stopped**, as systemd does on a host, and the log
-  says so: a volume that no longer answers does not end the watch.
+  says so. A run that nothing can stop, on a volume that no longer answers, keeps its lock:
+  the next runs say that it is held.
 - **It stops with `SIGTERM`**, once the run in progress has ended: a run that makes a report
   can take a minute or two, so give the container that time (`stop_grace_period`).
 - **Its state has to be kept**: `/var/lib/xinit` is a volume. It holds the count of the failed

@@ -90,8 +90,11 @@ tests/fixtures/collect.sh                       # rebuild tests/fixtures/ from t
   - A function called as `$(…)` runs in a subshell: a variable it sets is lost.
   - A log file is read with `xinit_logfile_tail`: as root, in the directory of another user,
     it reads as that user, never with the group of root, and not for ever.
-  - A directory is root's alone when each directory above it is too (`xinit_path_is_roots`):
-    else who owns one above decides what is at its path.
+  - Who decides what is at a path is `xinit_path_keeper`'s to tell: on a host each directory
+    above counts, and a link only when root alone can change it; in a container the directory
+    itself. Root opens a log, and lets logrotate work, as that user, and not at all when more
+    than one decides. The fake `stat` of the unit tests cannot prove it: try it as root with
+    real users and links.
   - Root never writes in a directory that belongs to another user: a command that has to write
     there runs again as that user (`xinit_state_become_owner`). A state file is written with
     `xinit_state_write` and read with `xinit_state_read`, never sourced.

@@ -63,7 +63,8 @@ xinit_cmd_run() {
       # More than 128 is also what wait says when a signal interrupted it.
       [ "$rc" -gt 128 ] && xinit_signal 0 "$child" || break
     done
-    if [ "$rc" -eq 124 ] && [ "${#limit[@]}" -gt 0 ]; then
+    # 124: timeout stopped it. 137: it had to kill it.
+    if { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } && [ "${#limit[@]}" -gt 0 ]; then
       xinit_log_journal "a run of xinit watch did not end in $(xinit_duration_text "$XINIT_RUN_PATIENCE") and was stopped"
     elif [ "$rc" -ne 0 ] && [ "$XINIT_RUN_STOP" = false ]; then
       xinit_log_journal "a run of xinit watch ended with status $rc"

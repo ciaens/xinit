@@ -112,11 +112,33 @@ jvm_stops_on() {
   # container starts XWiki again.
   fake kill "rm -f '$PROC/115/comm'"
   watch_at 120
-  [ "$status" -eq 0 ]
   [ "$(w action)" = restart ]
-  [ "$(w restart_ok)" = True ]
+  # xinit did not restart it, and says so.
+  [ "$(w restart_ok)" = False ]
   [[ "$(signals)" != *TERM* ]]
   [[ "$(signals)" != *KILL* ]]
+}
+
+@test "S-CONT-06 watch: a JVM that nothing tells to be the one of this container gets no signal" {
+  # xinit is in the container of XWiki, and cannot see the root of the JVM in sight: in a pod
+  # it may be the JVM of another container.
+  mv "$PROC/115/root/usr" "$XINIT_ROOT/usr"
+  rmdir "$PROC/115/root"
+  printf 'BASE_URL=http://localhost:8080\nCONTAINER_RESTART=signal\n' >"$XINIT_CONF_DIR/xinit.conf"
+  failing
+  watch_at 0
+  watch_at 60
+  watch_at 120
+  [ "$(w action)" = restart ]
+  [ "$(w restart_ok)" = False ]
+  [[ "$(signals)" != *TERM* ]]
+  # Its own JVM, whose root is the one of xinit, is stopped.
+  ln -s "$XINIT_ROOT" "$PROC/115/root"
+  jvm_stops_on TERM
+  watch_at 1200
+  [ "$(w action)" = restart ]
+  [ "$(w restart_ok)" = True ]
+  [[ "$(signals)" == *"-s TERM 115"* ]]
 }
 
 @test "S-CONT-06 watch: a dry run says that nothing would be restarted" {
@@ -254,10 +276,15 @@ logged() {
   run --separate-stderr "$XINIT" run --count 1
   [ "$status" -eq 0 ]
   [[ "$(calls timeout)" == "-k 30 900 $XINIT -i default watch"* ]]
-  FAKE_RUN_TIMEOUT=1 run --separate-stderr "$XINIT" run --count 2
+  FAKE_RUN_TIMEOUT=124 run --separate-stderr "$XINIT" run --count 2
   [ "$status" -eq 124 ]
   [ "$(logged "a run of xinit watch did not end in 15m and was stopped")" = 2 ]
   [ "$(pauses 60)" = 1 ]
+  # A run that had to be killed: the status is the one of a signal, and the run is gone.
+  fake kill 'case "$2" in 0) exit 1 ;; esac'
+  FAKE_RUN_TIMEOUT=137 run --separate-stderr "$XINIT" run --count 1
+  [ "$status" -eq 137 ]
+  [ "$(logged "a run of xinit watch did not end in 15m and was stopped")" = 1 ]
 }
 
 @test "S-CONT-07 run: a healthy XWiki leaves nothing in the output but the start" {

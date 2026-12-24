@@ -168,10 +168,15 @@ Two independent reviews of the whole phase, then these changes:
 - **A run of `xinit watch` under `xinit run` has 15 minutes**, and a signal that comes just
   before the pause ends the loop at once.
 - **The JVM that xinit stops is still the one it checked**: a JVM that ended during the report
-  gets no signal.
-- **In a pod, the JVM of another container is not taken for the one of XWiki.**
-- **A directory is root's alone when each directory above it is**; the reading of a log file
-  has a size and a time limit, and is never done with the group of root.
+  gets no signal, and the restart is told as not done by xinit.
+- **In a pod, the JVM of another container is not taken for the one of XWiki**, and a JVM
+  that nothing tells to be the one of this container gets no signal.
+- **Who decides what is at the path of a log** is looked for on a host in each directory above
+  it, and through its links: root reads, and logrotate works, as that user. The first version
+  of this stopped at the directory itself; the second was too strict for volumes, where only
+  the directory counts. The reading of a log file has a size and a time limit, and is never
+  done with the group of root. Tried as root with real users and links, since the fake `stat`
+  of the unit tests cannot show it.
 - **The docs say that a sidecar in the PID namespace of XWiki and XWiki trust each other**,
   that xinit needs the time zone of XWiki, and that a sidecar which shares nothing sets
   `ACT_ON=http`.

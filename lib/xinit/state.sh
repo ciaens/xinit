@@ -183,19 +183,99 @@ xinit_dir_is_roots() {
   [[ "$info" =~ ^0\ [0-7]?[0-7][0145][0145]$ ]]
 }
 
-# xinit_path_is_roots <path>: a directory that root alone can write in, as is each directory
-# above it: what the path names is then what root put there. A sticky directory above, as /tmp,
-# is fine: nobody replaces there what belongs to root.
-xinit_path_is_roots() {
-  local path="$1" info
-  [[ "$path" == /* ]] && xinit_dir_is_roots "$path" || return 1
-  path="${path%/}"
-  while [ -n "$path" ]; do
-    path="${path%/*}"
+# Who decides what is at a path, as xinit_path_keeper found: XINIT_PATH_KEEPER is 0 for root,
+# else the one other user who owns the directory or one above it. XINIT_PATH_OPEN is true when
+# others than its owner can write in the directory, or in one above it.
+XINIT_PATH_KEEPER=""
+XINIT_PATH_OPEN=false
+
+# _xinit_path_owners <directory> [leaf]: look at the directory, and at each one above it unless
+# "leaf" is given. Sets the two variables above. Returns 1 when two users other than root own
+# them, or when nobody can tell. A sticky directory above, as /tmp, is not open: nobody
+# replaces there what belongs to another.
+_xinit_path_owners() {
+  local path="${1%/}" info uid mode keeper=0 leaf=true
+  local re_closed='^[0-7]?[0-7][0145][0145]$' re_sticky='^1[0-7][0-7][0-7]$'
+  XINIT_PATH_KEEPER=""
+  XINIT_PATH_OPEN=false
+  while :; do
     info="$(stat -L -c '%u %a' -- "${path:-/}" 2>/dev/null)" || return 1
-    [[ "$info" =~ ^0\ (1[0-7]{3}|[0-7]?[0-7][0145][0145])$ ]] || return 1
+    [[ "$info" =~ ^([0-9]+)\ ([0-7]+)$ ]] || return 1
+    uid="${BASH_REMATCH[1]}"
+    mode="${BASH_REMATCH[2]}"
+    if [[ ! "$mode" =~ $re_closed ]]; then
+      [ "$leaf" = false ] && [[ "$mode" =~ $re_sticky ]] || XINIT_PATH_OPEN=true
+    fi
+    if [ "$uid" != 0 ]; then
+      [ "$keeper" = 0 ] || [ "$keeper" = "$uid" ] || return 1
+      keeper="$uid"
+    fi
+    leaf=false
+    [ -n "$path" ] && [ "${2:-}" != leaf ] || break
+    path="${path%/*}"
   done
-  return 0
+  XINIT_PATH_KEEPER="$keeper"
+}
+
+# _xinit_path_real <path>: set XINIT_PATH_REAL to the path without its links. A link leads
+# where its owner wants, now and later: one is followed only when root alone can change it, that
+# is when the directory that holds it is root's alone, as each one above. Returns 1 for another
+# link, and for a path that does not exist.
+XINIT_PATH_REAL=""
+_xinit_path_real() {
+  local rest="${1#/}" real="" part target links=0
+  XINIT_PATH_REAL=""
+  while [ -n "$rest" ]; do
+    part="${rest%%/*}"
+    rest="${rest#"$part"}"
+    rest="${rest#/}"
+    case "$part" in
+      "" | .) continue ;;
+      ..)
+        real="${real%/*}"
+        continue
+        ;;
+    esac
+    if [ -L "$real/$part" ]; then
+      links=$((links + 1))
+      [ "$links" -le 40 ] || return 1
+      _xinit_path_owners "${real:-/}" && [ "$XINIT_PATH_KEEPER" = 0 ] &&
+        [ "$XINIT_PATH_OPEN" = false ] || return 1
+      target="$(readlink -- "$real/$part" 2>/dev/null)" && [ -n "$target" ] || return 1
+      [[ "$target" != /* ]] || real=""
+      rest="${target#/}${rest:+/$rest}"
+    else
+      [ -e "$real/$part" ] || return 1
+      real="$real/$part"
+    fi
+  done
+  XINIT_PATH_REAL="${real:-/}"
+}
+
+# xinit_path_keeper <directory>: find who decides what is at this path, for root to know as
+# whom it may open something there. Sets XINIT_PATH_KEEPER and XINIT_PATH_OPEN. Returns 1 when
+# nobody can tell, or when more than one user other than root does.
+#
+# On a host, every directory above counts, by the path without its links (_xinit_path_real).
+#
+# In a container, only the directory itself counts: a volume is mounted with the owner and the
+# mode that what runs the containers gives it, and everything in the container of XWiki is
+# XWiki's anyway (docs/containers.md).
+xinit_path_keeper() {
+  XINIT_PATH_KEEPER=""
+  XINIT_PATH_OPEN=false
+  [[ "$1" == /* ]] && [ -d "$1" ] || return 1
+  if [ "${XINIT_LAYOUT[PROFILE]-}" = container ]; then
+    _xinit_path_owners "${1%/}" leaf
+    return
+  fi
+  _xinit_path_real "$1" && [ -d "$XINIT_PATH_REAL" ] || return 1
+  _xinit_path_owners "$XINIT_PATH_REAL"
+}
+
+# xinit_path_is_roots <directory>: root alone decides what is at this path.
+xinit_path_is_roots() {
+  xinit_path_keeper "$1" && [ "$XINIT_PATH_KEEPER" = 0 ] && [ "$XINIT_PATH_OPEN" = false ]
 }
 
 # The most that is read from a log file at once, and for how long: a log is not always one.
@@ -205,38 +285,42 @@ XINIT_LOGFILE_PATIENCE=30
 # xinit_logfile_tail <file> <tail argument>...: print the end of a log file, as tail does with
 # these arguments. Returns 1 when the file cannot be read.
 #
-# The directory of a log often belongs to the user XWiki runs as, and root opens nothing in the
-# directory of another user: it reads the file as that user, who gets no terminal and nothing of
-# the environment of root, and never the group of root. What is in a directory of root that
-# others can write in, or under one, is not read by root at all. The file has to be a file, not
-# a link to one. The reading has an end: XINIT_LOGFILE_MAX bytes, XINIT_LOGFILE_PATIENCE seconds.
+# The directory of a log often belongs to the user XWiki runs as, and root opens nothing where
+# another user decides: it reads the file as that user (xinit_path_keeper), who gets no terminal
+# and nothing of the environment of root, and never the group of root. Where more than one user
+# decides, or others can write in a directory of root, root reads nothing at all. The file has to be a file, not a link to one. The reading
+# has an end: the last XINIT_LOGFILE_MAX bytes, XINIT_LOGFILE_PATIENCE seconds.
 xinit_logfile_tail() {
-  local file="$1" dir owner uid gid rc=0 limit=()
+  local file="$1" dir owner uid gid="" rc=0 limit=()
   shift
   [ -f "$file" ] && [ ! -L "$file" ] || return 1
   ! command -v timeout >/dev/null 2>&1 || limit=(timeout "$XINIT_LOGFILE_PATIENCE")
   dir="${file%/*}"
-  if [ "$(id -u)" = 0 ] && ! xinit_path_is_roots "${dir:-/}"; then
-    owner="$(stat -L -c '%u:%g' -- "${dir:-/}" 2>/dev/null)" || return 1
-    [[ "$owner" =~ ^([0-9]+):([0-9]+)$ ]] || return 1
-    uid="${BASH_REMATCH[1]}"
-    gid="${BASH_REMATCH[2]}"
-    [ "$uid" != 0 ] || return 1
-    if [ "$gid" = 0 ]; then
-      gid="$(id -g -- "$uid" 2>/dev/null)" && [[ "$gid" =~ ^[0-9]+$ ]] && [ "$gid" != 0 ] ||
-        return 1
+  dir="${dir:-/}"
+  if [ "$(id -u)" = 0 ]; then
+    xinit_path_keeper "$dir" || return 1
+    uid="$XINIT_PATH_KEEPER"
+    # A directory of root that others can write in, or under one: root reads nothing there.
+    [ "$uid" != 0 ] || [ "$XINIT_PATH_OPEN" = false ] || return 1
+  fi
+  if [ "${uid:-0}" != 0 ]; then
+    # The group of the directory, when that user gave it: else the group of that user.
+    owner="$(stat -L -c '%u:%g' -- "$dir" 2>/dev/null)" || return 1
+    if [ "${owner%%:*}" = "$uid" ] && [[ "${owner#*:}" =~ ^[1-9][0-9]*$ ]]; then
+      gid="${owner#*:}"
+    else
+      gid="$(id -g -- "$uid" 2>/dev/null)" && [[ "$gid" =~ ^[1-9][0-9]*$ ]] || return 1
     fi
     command -v setpriv >/dev/null 2>&1 && command -v setsid >/dev/null 2>&1 || return 1
     env -i "PATH=$PATH" setsid --wait setpriv --reuid="$uid" --regid="$gid" --clear-groups -- \
       "${limit[@]}" tail "$@" -- "$file" </dev/null 2>/dev/null |
-      head -c "$XINIT_LOGFILE_MAX" || rc="${PIPESTATUS[0]}"
+      tail -c "$XINIT_LOGFILE_MAX" || rc="${PIPESTATUS[0]}"
   else
     [ -r "$file" ] || return 1
     "${limit[@]}" tail "$@" -- "$file" </dev/null 2>/dev/null |
-      head -c "$XINIT_LOGFILE_MAX" || rc="${PIPESTATUS[0]}"
+      tail -c "$XINIT_LOGFILE_MAX" || rc="${PIPESTATUS[0]}"
   fi
-  # 141: the most was read, and tail was told to stop.
-  [ "$rc" -eq 0 ] || [ "$rc" -eq 141 ]
+  return "$rc"
 }
 
 # xinit_invoker: print the name of the user who runs this command, through sudo or not.

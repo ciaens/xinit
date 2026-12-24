@@ -109,6 +109,14 @@ result() {
   layout
   [ "$status" -eq 0 ]
   expect JVM_PID 115
+  # Nor one whose root cannot be seen, when another is known to be of this container.
+  rmdir "$XINIT_ROOT/proc/7/root"
+  layout
+  expect JVM_PID 115
+  # Alone, it is all there is to check.
+  rm -r "$XINIT_ROOT/proc/115"
+  layout
+  expect JVM_PID 7
 }
 
 @test "layout: an image that does not keep the log in a file has no log source" {

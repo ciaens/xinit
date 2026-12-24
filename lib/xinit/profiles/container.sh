@@ -32,6 +32,8 @@
 # xinit_jvm_pid.
 _XINIT_CONTAINER_WEBAPP=""
 _XINIT_CONTAINER_PID=""
+# false when nothing tells that this JVM is the one of this container.
+_XINIT_CONTAINER_PID_SURE=true
 
 # _xinit_container_webapp <prefix>: print the directory of the XWiki webapp behind a prefix: the
 # configured one, else the one of the official image, whatever its context. Returns 1 when
@@ -68,9 +70,10 @@ _xinit_container_java_pids() {
 # _xinit_container_find: look for XWiki, here and then behind each JVM in sight. Sets
 # XINIT_INSTALL_PREFIX and the two variables above. Returns 1 when XWiki is not in sight.
 _xinit_container_find() {
-  local pid webapp
+  local pid webapp unsure=""
   _XINIT_CONTAINER_WEBAPP=""
   _XINIT_CONTAINER_PID=""
+  _XINIT_CONTAINER_PID_SURE=true
   XINIT_INSTALL_PREFIX=""
   if webapp="$(_xinit_container_webapp "")"; then
     _XINIT_CONTAINER_WEBAPP="$webapp"
@@ -78,13 +81,20 @@ _xinit_container_find() {
     # the JVM of another container that shares its processes with this one: that one has
     # another root.
     while read -r pid; do
-      if [ -e "${XINIT_ROOT:-}/proc/$pid/root/" ] &&
-        [ ! "${XINIT_ROOT:-}/proc/$pid/root/" -ef "${XINIT_ROOT:-}/" ]; then
-        continue
+      if [ -e "${XINIT_ROOT:-}/proc/$pid/root/" ]; then
+        [ "${XINIT_ROOT:-}/proc/$pid/root/" -ef "${XINIT_ROOT:-}/" ] || continue
+        _XINIT_CONTAINER_PID="$pid"
+        _XINIT_CONTAINER_PID_SURE=true
+        return 0
       fi
-      _XINIT_CONTAINER_PID="$pid"
-      break
+      # A JVM whose root cannot be seen, as the one of another user: taken when no JVM is
+      # known to be of this container, and never sent a signal.
+      [ -n "$unsure" ] || unsure="$pid"
     done < <(_xinit_container_java_pids)
+    if [ -n "$unsure" ]; then
+      _XINIT_CONTAINER_PID="$unsure"
+      _XINIT_CONTAINER_PID_SURE=false
+    fi
     return 0
   fi
   while read -r pid; do

@@ -246,15 +246,89 @@ as_other_user() {
   [[ "$(section log)" == skipped:* ]]
 }
 
-@test "log file: root reads none in a directory of root that is under the directory of another user" {
+@test "log file: in a container only the directory of the log counts, whatever the volume above it" {
   as_other_user
   cp "$FIXTURES/logfile/heap-oom-xwiki-log.txt" "$DATA/logs/xwiki.log"
-  # Who owns the directory above decides what is at the path of the log.
-  FAKE_OTHER_DIR="$DATA" run --separate-stderr "$XINIT" check --format json oom
-  [ "$status" -eq 3 ]
-  [ "$(json "d['results'][0]['reason']")" = no-access ]
+  # A volume that everyone can write in, as some are mounted, or that belongs to another user.
+  chmod 777 "$DATA"
+  FAKE_OTHER_DIR="${DATA%/*}" run --separate-stderr "$XINIT" check --format json oom
+  [ "$status" -eq 2 ]
   [ -z "$(calls setpriv)" ]
-  [ -z "$(calls tail)" ]
+}
+
+# host_log: a host whose XWiki logs to a file, and root looks at it.
+host_log() {
+  use_other_fixture war-tomcat10-pgsql
+  as_other_user
+  LOGS="$XINIT_ROOT/opt/tomcat/logs"
+  printf '%s\n' UNIT=tomcat10 WEBAPP_DIR=/var/lib/tomcat10/webapps/xwiki \
+    BASE_URL=http://localhost:8080/xwiki LOG_SOURCE=file:/opt/tomcat/logs/catalina.out \
+    >"$XINIT_CONF_DIR/xinit.conf"
+  mkdir -p "$LOGS"
+  chmod 755 "$XINIT_ROOT/opt" "$XINIT_ROOT/opt/tomcat" "$LOGS"
+  cp "$FIXTURES/logfile/heap-oom-xwiki-log.txt" "$LOGS/catalina.out"
+  fake id 'case "$1" in -u) echo 0 ;; -g) echo 998 ;; *) echo root ;; esac'
+}
+oom() { run --separate-stderr "$XINIT" check --format json oom; }
+oom_reason() { json "d['results'][0]['reason']"; }
+
+@test "log file: on a host, who owns a directory above the log decides what is there, and root reads as that user" {
+  host_log
+  oom
+  [ "$(oom_reason)" = heap ]
+  [ -z "$(calls setpriv)" ]
+  # /opt/tomcat belongs to the user of Tomcat, and its logs directory to root.
+  FAKE_OTHER_DIR="$XINIT_ROOT/opt/tomcat" oom
+  [ "$(oom_reason)" = heap ]
+  [[ "$(calls setpriv)" == "--reuid=998 --regid=998 --clear-groups -- timeout 30 tail "* ]]
+}
+
+@test "log file: on a host, root reads nothing under a directory of root that others can write in" {
+  host_log
+  chmod 777 "$XINIT_ROOT/opt/tomcat"
+  oom
+  [ "$status" -eq 3 ]
+  [ "$(oom_reason)" = no-access ]
+  [ -z "$(calls setpriv)" ]
+  # A sticky directory is another matter: nobody replaces there what belongs to root.
+  chmod 1777 "$XINIT_ROOT/opt/tomcat"
+  oom
+  [ "$(oom_reason)" = heap ]
+}
+
+@test "log file: on a host, a link in the path of the log is followed when root alone can change it" {
+  host_log
+  mv "$LOGS" "$XINIT_ROOT/opt/tomcat/logs-1"
+  ln -s logs-1 "$LOGS"
+  oom
+  [ "$(oom_reason)" = heap ]
+  [ -z "$(calls setpriv)" ]
+  # The link is in a directory of another user, who can make it lead elsewhere: nothing is
+  # read, as root or as anyone.
+  mkdir "$XINIT_ROOT/opt/theirs"
+  chmod 755 "$XINIT_ROOT/opt/theirs"
+  ln -s ../tomcat/logs-1 "$XINIT_ROOT/opt/theirs/logs"
+  printf 'LOG_SOURCE=file:/opt/theirs/logs/catalina.out\n' >>"$XINIT_CONF_DIR/xinit.conf"
+  FAKE_OTHER_DIR="$XINIT_ROOT/opt/theirs" oom
+  [ "$status" -eq 3 ]
+  [ "$(oom_reason)" = no-access ]
+  [ -z "$(calls setpriv)" ]
+}
+
+@test "log file: what is read has an end, the last bytes of the file" {
+  local lib size
+  as_other_user
+  head -c 17000000 /dev/zero | tr '\0' x >"$DATA/logs/xwiki.log"
+  BATS_EXIT_TRAP="$(trap -p EXIT)"
+  for lib in core config state; do
+    # shellcheck disable=SC1090  # the libraries, as bin/xinit sources them
+    source "$XINIT_REPO/lib/xinit/$lib.sh"
+  done
+  # shellcheck disable=SC2034  # read by xinit_path_keeper
+  declare -gA XINIT_LAYOUT=([PROFILE]=container)
+  size="$(xinit_logfile_tail "$DATA/logs/xwiki.log" -n 5 | wc -c)"
+  eval "$BATS_EXIT_TRAP"
+  [ "$size" = 16777216 ]
 }
 
 @test "log file: root never reads with its own group, and what it reads has an end" {

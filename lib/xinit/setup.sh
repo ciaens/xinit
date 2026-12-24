@@ -101,6 +101,9 @@ _xinit_setup_groups() {
       [ -n "$file" ] && files+=("$file")
     done < <("$hook")
   fi
+  if [ -n "$log" ] && path="$(_xinit_setup_hidden "$log")"; then
+    XINIT_SETUP_WARNINGS+=("the periodic job cannot see the log file ${log#"$root"}: its unit sees nothing of $path. The oom check cannot tell there: keep the log elsewhere, or take oom out of CHECKS and ACT_ON")
+  fi
   for file in "${files[@]}"; do
     [ -e "$file" ] || continue
     # The file, then each directory above it, up to the root of the installation.
@@ -120,7 +123,7 @@ _xinit_setup_groups() {
           [[ "$groups" == *" $group "* ]] || groups+="$group "
         else
           if [ "$file" = "$log" ]; then
-            XINIT_SETUP_WARNINGS+=("the user $XINIT_SERVICE_USER cannot read the log file ${file#"$root"}: the oom check of the periodic job will not tell. Let a group read it and its directory")
+            XINIT_SETUP_WARNINGS+=("the user $XINIT_SERVICE_USER cannot read the log file ${file#"$root"}: the oom check of the periodic job cannot tell, and the job says that XWiki is not watched. Let a group of its own read the file and enter its directory (not $group), or take oom out of CHECKS and ACT_ON")
           else
             XINIT_SETUP_WARNINGS+=("the user $XINIT_SERVICE_USER cannot read ${file#"$root"}: set in the configuration what xinit reads from it")
           fi
@@ -241,7 +244,7 @@ _xinit_setup_jvm_options() {
 # rotated safely, or when logrotate rotates it already.
 _xinit_setup_logrotate() {
   local root="${XINIT_ROOT:-}" source="${XINIT_LAYOUT[LOG_SOURCE]-}" keep file dir names line
-  local conf target out su="" seen=false duplicate=false ours=false user group
+  local conf target out su="" seen=false duplicate=false ours=false uid user group
   # A logrotate file reads a space, a quote and a wildcard in its own way.
   local re_path='^(/[A-Za-z0-9_+.-]+)+$' re_names='^[a-z_][a-z0-9_-]* [a-z_][a-z0-9_-]*$'
   keep="$(xinit_config_number LOG_ROTATE_KEEP)" ||
@@ -268,10 +271,15 @@ _xinit_setup_logrotate() {
     XINIT_SETUP_WARNINGS+=("nothing rotates $file: its directory does not exist")
     return 0
   fi
-  # In the directory of another user, logrotate works as that user: root writes nothing there.
-  # A directory of root under one of another user is not root's alone: that user decides what
-  # is at its path.
-  if ! xinit_path_is_roots "$dir"; then
+  if ! xinit_path_keeper "$dir" ||
+    { [ "$XINIT_PATH_KEEPER" = 0 ] && [ "$XINIT_PATH_OPEN" = true ]; }; then
+    XINIT_SETUP_WARNINGS+=("nothing rotates $file: more than one user can change its directory or one above it, or a link in its path is not root's alone. Name the file by its real path")
+    return 0
+  fi
+  # Where another user decides, logrotate works as that user: root writes nothing there. That
+  # user has to own the directory of the log, to write in it.
+  if [ "$XINIT_PATH_KEEPER" != 0 ]; then
+    uid="$(stat -L -c '%u' -- "$dir" 2>/dev/null)" || uid=""
     names="$(stat -L -c '%U %G' -- "$dir" 2>/dev/null)" || names=""
     user="${names%% *}"
     group="${names#* }"
@@ -279,8 +287,9 @@ _xinit_setup_logrotate() {
     if [ "$group" = root ]; then
       group="$(id -gn -- "$user" 2>/dev/null)" || group=""
     fi
-    if [[ ! "$user $group" =~ $re_names ]] || [ "$user" = root ] || [ "$group" = root ]; then
-      XINIT_SETUP_WARNINGS+=("nothing rotates $file: its directory, or one above it, is not root's alone, and has no owner that logrotate could work as")
+    if [ "$uid" != "$XINIT_PATH_KEEPER" ] || [[ ! "$user $group" =~ $re_names ]] ||
+      [ "$user" = root ] || [ "$group" = root ]; then
+      XINIT_SETUP_WARNINGS+=("nothing rotates $file: a directory above its own belongs to another user, or its directory has no owner that logrotate could work as")
       return 0
     fi
     su="

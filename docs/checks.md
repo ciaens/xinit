@@ -192,6 +192,13 @@ Metrics: `heap_errors`, `kernel_kills`.
 
 In a log file:
 - The end of the file is read, 16 MiB at most. It has to be a file: a link is not followed.
+- **Root reads it as who decides what is at its path.** On a host that is root when the
+  directory of the file and each one above are root's, and nobody else can write in them; it
+  is the one other user who owns the directory or one above it, as the user of Tomcat, and
+  root then reads the file as that user. With two such users, or when others can write in a
+  directory of root, root reads nothing, and the check is `unknown`, `no-access`. A link in
+  the path is followed when root alone can change it. In a container only the directory of
+  the file counts. A user who is not root, as the periodic job, reads what that user may read.
 - The time of an error is the date at the start of the last line XWiki logged before it
   (`2026-12-23 15:11:25,516`), read in the time zone of xinit: the JVM has to use the same one.
   What comes before the first dated line is left out.

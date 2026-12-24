@@ -219,10 +219,11 @@ use_fixture() {
   # timeout <seconds> bash -c <open a TCP connection> _ <host> <port>: the database port probe.
   # timeout <seconds> <any other command>: that command.
   # timeout -k <seconds> <seconds> <command>: the same, as xinit run limits a run of xinit watch;
-  # with FAKE_RUN_TIMEOUT=1 the command took too long: it is not run.
+  # with FAKE_RUN_TIMEOUT=124 the command took too long, and with 137 it had to be killed: it
+  # is not run.
   fake timeout '
     if [ "$1" = -k ]; then
-      [ -z "${FAKE_RUN_TIMEOUT:-}" ] || exit 124
+      [ -z "${FAKE_RUN_TIMEOUT:-}" ] || exit "$FAKE_RUN_TIMEOUT"
       shift 2
     fi
     if [ "$2" != bash ]; then
@@ -272,8 +273,10 @@ use_fixture() {
         owner=\"\${FAKE_DIR_OWNER:-0}\"
         case \"\${@: -1}\" in \"\${FAKE_OTHER_DIR:-/nonexistent}\") owner=998 ;; esac
         echo \"\$owner \$($real_stat -L -c %a \"\${@: -1}\")\" ;;
-      \"-L -c %u \"*) echo \"\${FAKE_DIR_OWNER:-0}\" ;;
-      \"-L -c %u:%g \"*) echo \"\${FAKE_DIR_OWNER:-0}:\${FAKE_DIR_OWNER:-0}\" ;;
+      \"-L -c %u \"*)
+        case \"\${@: -1}\" in \"\${FAKE_OTHER_DIR:-/nonexistent}\") echo 998 ;; *) echo \"\${FAKE_DIR_OWNER:-0}\" ;; esac ;;
+      \"-L -c %u:%g \"*)
+        case \"\${@: -1}\" in \"\${FAKE_OTHER_DIR:-/nonexistent}\") echo 998:998 ;; *) echo \"\${FAKE_DIR_OWNER:-0}:\${FAKE_DIR_OWNER:-0}\" ;; esac ;;
       \"-L -c %U %G %a \"*)
         echo \"\${FAKE_CRED_OWNER:-root} \${FAKE_CRED_GROUP:-root} \$($real_stat -L -c %a \"\${@: -1}\")\" ;;
       \"-L -c %U %G \"*)

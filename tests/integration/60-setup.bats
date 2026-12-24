@@ -31,7 +31,7 @@ teardown() {
   heal_all
   in_env_sh "systemctl stop xinit-stub.service 2>/dev/null
     rm -rf /etc/systemd/system/xinit-stub.service $STUB_DIR /var/lib/xinit /run/xinit /etc/xinit
-    rm -rf /var/cache/xinit /var/lib/prometheus $LOG_DIR /etc/logrotate.d/xinit-test-other
+    rm -rf /var/cache/xinit /var/lib/prometheus $LOG_DIR $LOG_DIR-root /etc/logrotate.d/xinit-test-other
     rm -f /root/xinit-test-password
     systemctl daemon-reload; systemctl reset-failed 2>/dev/null; true"
   # A JVM started with the options of a test is started again without them.
@@ -372,6 +372,9 @@ as_job() { in_env setpriv --reuid=xinit --regid=xinit --init-groups "$@"; }
   [ "$(logrotate_errors)" = 0 ]
 
   conf "LOG_SOURCE=file:$log"
+  # Root reads the log as the owner of its directory.
+  xinit check --format json oom
+  [ "$(json "d['results'][0]['status']")" != unknown ]
   xinit setup --format json
   [ "$status" -eq 0 ]
   [ "$(entry_change)" = create ]
@@ -418,6 +421,21 @@ as_job() { in_env setpriv --reuid=xinit --regid=xinit --init-groups "$@"; }
   xinit setup --undo --format json
   [ "$status" -eq 0 ]
   run ! in_env test -e "$entry"
+
+  # That user links, in its directory, to a directory of root that it cannot read: root reads
+  # nothing through the link, and gives logrotate nothing.
+  in_env_sh "umask 077; mkdir $LOG_DIR-root && seq 1 20 >$LOG_DIR-root/catalina.out &&
+    setpriv --reuid=$owner --regid=$owner --clear-groups ln -s $LOG_DIR-root $LOG_DIR/link"
+  xinit -o "LOG_SOURCE=file:$LOG_DIR/link/catalina.out" check --format json oom
+  [ "$(json "d['results'][0]['status'] + ' ' + d['results'][0]['reason']")" = "unknown no-access" ]
+  xinit -o "LOG_SOURCE=file:$LOG_DIR/link/catalina.out" setup --dry-run --format json
+  [ "$status" -eq 0 ]
+  [ -z "$(entry_change)" ]
+  # The same directory by its own path is root's: read, and rotated, as root.
+  xinit -o "LOG_SOURCE=file:$LOG_DIR-root/catalina.out" check --format json oom
+  [ "$(json "d['results'][0]['status']")" != unknown ]
+  xinit -o "LOG_SOURCE=file:$LOG_DIR-root/catalina.out" setup --dry-run --format json
+  [ "$(entry_change)" = create ]
 }
 
 @test "S-REPORT-06 root's report is stored by the user of the job, who owns the state" {
