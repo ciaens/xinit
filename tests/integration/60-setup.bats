@@ -375,6 +375,15 @@ as_job() { in_env setpriv --reuid=xinit --regid=xinit --init-groups "$@"; }
   # Root reads the log as the owner of its directory.
   xinit check --format json oom
   [ "$(json "d['results'][0]['status']")" != unknown ]
+  if ! in_env_sh "command -v logrotate >/dev/null"; then
+    # An image without logrotate, which the packages of PostgreSQL bring and those of MariaDB
+    # do not: setup writes nothing for it, and says so.
+    xinit setup --dry-run --format json
+    [ "$status" -eq 0 ]
+    [ -z "$(entry_change)" ]
+    [[ "$(json 'd["warnings"]')" == *logrotate* ]]
+    return 0
+  fi
   xinit setup --format json
   [ "$status" -eq 0 ]
   [ "$(entry_change)" = create ]

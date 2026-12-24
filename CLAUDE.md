@@ -244,7 +244,8 @@ These are verified on XWiki 18.9.0 / 17.10 with the Debian packages. The details
   second file and exits 1, each day. `logrotate -d` reads the configuration and changes nothing;
   it prints `considering log <path>` for each file it would handle. Run by root without `su`, it
   creates its files as root in the directory of the log. The Debian package of Tomcat has an
-  entry for `/var/log/tomcat10/catalina.out`.
+  entry for `/var/log/tomcat10/catalina.out`. The test images with PostgreSQL have logrotate
+  (`postgresql-common` brings it), those with MariaDB do not.
 - Guests can read most pages, REST included. To check credentials, use
   `/bin/admin/XWiki/XWikiPreferences`: 200 for an admin, 403 for a logged-in user, 302 for a guest.
 
