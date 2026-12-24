@@ -44,7 +44,7 @@ Existing open issues and where they land:
 | XINIT-4 reports to several emails | 3 | `MAIL` list + `xinit report --send` |
 | XINIT-5 DNS support | 3 | DNS failure = `unknown`, not `crit` (no restart); DNS trace in report; notified once when it lasts |
 | XINIT-6 ulimit on RedHat | 6 | becomes `LimitNOFILE=` in the drop-in, checked by `config` |
-| XINIT-7 rotate catalina.out | 4 | obsolete with journald; a logrotate snippet for WAR installs logging to a file |
+| XINIT-7 rotate catalina.out | 4 | not needed with journald; `xinit setup` gives a log file that `LOG_SOURCE` names to logrotate |
 | XINIT-10 PostgreSQL | 1 (check), 3 (report) | |
 | XINIT-11 without MySQL | 1 | DB checks are optional per type |
 | XINIT-13 .deb package | 6 | |

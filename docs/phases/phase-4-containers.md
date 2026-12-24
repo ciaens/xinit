@@ -143,7 +143,20 @@ and a few lines of documentation make xinit ready for it; no test runs it.
 - **The image of xinit is 11 MB to pull, 26 MB unpacked**: the 37 MB of step 4 was the sum of
   the two, which Docker shows with the containerd image store.
 
-### 4.6 Log rotation (XINIT-7)
+### 4.6 Log rotation (XINIT-7) (done)
+
+On a host, `xinit setup` gives the log file that `LOG_SOURCE` names to logrotate, as
+[../acting.md](../acting.md#the-log-file-of-xwiki) describes. Scenario S-SETUP-04.
+- **The issue asked for a rotation by size, at each restart of Tomcat.** logrotate does it every
+  day without a restart, which `copytruncate` allows, and keeps `LOG_ROTATE_KEEP` files.
+- **Only for a log file the administrator names**: nothing finds a `catalina.out` by itself.
+  With the packages the log source is the journal, and nothing is written.
+- **logrotate refuses a file that two entries name**, each day, and the Debian package of
+  Tomcat has an entry for its own `catalina.out`: setup asks logrotate what it rotates before
+  it adds an entry, and takes its own back when another appears.
+- **In the directory of another user logrotate works as that user** (`su`): without it, run by
+  root, it would create its files there as root.
+- **Nothing in containers**: setup is for a host with systemd.
 
 ## Acceptance
 - `docker compose up` with the example gives an XWiki that xinit watches, and finds healthy.

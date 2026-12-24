@@ -70,6 +70,8 @@ calls() { cat "$FAKEBIN/$1.calls" 2>/dev/null || true; }
 #       FAKE_STATE_OWNER=<uid>:<gid>        the state directory belongs to this user
 #       FAKE_FILE_OWNER=<uid>               the manifest of setup belongs to this user
 #       FAKE_GROUP=<name>                   the files of the installation belong to this group
+#       FAKE_OTHER_DIR=<path>               a directory that belongs to another user, 998, whose
+#                                           names are FAKE_OTHER_OWNER ("tomcat adm")
 #       FAKE_DIR_OWNER=<uid>                the directory of the metrics, or of the log file,
 #                                           belongs to this user
 #       FAKE_CRED_OWNER=<name> / FAKE_CRED_GROUP=<name>   the user and the group of a credentials
@@ -260,11 +262,19 @@ use_fixture() {
       \"-c %u %a \"*) echo \"\${FAKE_FILE_OWNER:-0} \$($real_stat -c %a \"\${@: -1}\")\" ;;
       \"-c %u \"*) owner=\"\${FAKE_STATE_OWNER:-0:0}\"; echo \"\${owner%%:*}\" ;;
       \"-c %u:%g \"*) echo \"\${FAKE_STATE_OWNER:-0:0}\" ;;
-      \"-L -c %u %a \"*) echo \"\${FAKE_DIR_OWNER:-0} \$($real_stat -L -c %a \"\${@: -1}\")\" ;;
+      \"-L -c %u %a \"*)
+        owner=\"\${FAKE_DIR_OWNER:-0}\"
+        case \"\${@: -1}\" in \"\${FAKE_OTHER_DIR:-/nonexistent}\") owner=998 ;; esac
+        echo \"\$owner \$($real_stat -L -c %a \"\${@: -1}\")\" ;;
       \"-L -c %u \"*) echo \"\${FAKE_DIR_OWNER:-0}\" ;;
       \"-L -c %u:%g \"*) echo \"\${FAKE_DIR_OWNER:-0}:\${FAKE_DIR_OWNER:-0}\" ;;
       \"-L -c %U %G %a \"*)
         echo \"\${FAKE_CRED_OWNER:-root} \${FAKE_CRED_GROUP:-root} \$($real_stat -L -c %a \"\${@: -1}\")\" ;;
+      \"-L -c %U %G \"*)
+        case \"\${@: -1}\" in
+          \"\${FAKE_OTHER_DIR:-/nonexistent}\") echo \"\${FAKE_OTHER_OWNER:-tomcat adm}\" ;;
+          *) echo \"root root\" ;;
+        esac ;;
       \"-L -c %A %G \"*)
         info=\"\$($real_stat \"\$@\")\" || exit 1
         echo \"\${info%% *} \${FAKE_GROUP:-\${info#* }}\" ;;

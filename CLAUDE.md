@@ -33,7 +33,8 @@ metrics for Prometheus (Phase 3). Phase 4 (containers) is in progress: the profi
 `container/Dockerfile` is the image of xinit for a sidecar, on Alpine; `xinit run` runs
 `xinit watch` there, which restarts XWiki on request (`CONTAINER_RESTART=signal`), with the
 example `container/examples/compose.yaml`. `container/examples/k8s.yaml` is an example for
-Kubernetes that no test runs: Kubernetes is not supported yet.
+Kubernetes that no test runs: Kubernetes is not supported yet. On a host, `xinit setup` gives a
+log file that `LOG_SOURCE` names to logrotate.
 
 Load the XWiki plugin from https://github.com/xwiki/xwiki-dev-llm (clone it, then
 `claude plugin marketplace add <clone>` and `claude plugin install xwiki@xwiki-dev-llm`). It holds
@@ -234,6 +235,11 @@ These are verified on XWiki 18.9.0 / 17.10 with the Debian packages. The details
   `lib` and `etc` out of an image build.
 - The unit test fixtures of the test images stand for hosts that run systemd
   (`run/systemd/system` exists there): `docker-postgres-tomcat` is the official image.
+- logrotate refuses a log file that two entries name, also through a wildcard: it skips the
+  second file and exits 1, each day. `logrotate -d` reads the configuration and changes nothing;
+  it prints `considering log <path>` for each file it would handle. Run by root without `su`, it
+  creates its files as root in the directory of the log. The Debian package of Tomcat has an
+  entry for `/var/log/tomcat10/catalina.out`.
 - Guests can read most pages, REST included. To check credentials, use
   `/bin/admin/XWiki/XWikiPreferences`: 200 for an admin, 403 for a logged-in user, 302 for a guest.
 

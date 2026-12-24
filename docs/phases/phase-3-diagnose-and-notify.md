@@ -148,7 +148,8 @@ Found while coding:
 ### 3.4 Logs (XINIT-7) (not done)
 - Debian packages log to the journal or `/var/log/xwiki`, so nothing to rotate.
 - For WAR installs writing `catalina.out`, `xinit setup` could install a logrotate snippet with
-  `copytruncate`. Left out of this phase, as decided above.
+  `copytruncate`. Left out of this phase, as decided above: it came with
+  [Phase 4](phase-4-containers.md).
 
 ## Acceptance
 - A hung-XWiki scenario gives a mail captured by a mail server stub in the test container, with

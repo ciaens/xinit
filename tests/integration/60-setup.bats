@@ -8,6 +8,8 @@ load helpers
 # shellcheck disable=SC2034  # read by the helpers
 XT_XINIT_CONF_DIR=/etc/xinit
 STUB_DIR=/opt/xinit-test-stub
+# Where the JVM of a test writes a log file that nothing rotates.
+LOG_DIR=/opt/xinit-test-logs
 # Where the textfile collector of node_exporter reads, with the package of Debian.
 PROM_DIR=/var/lib/prometheus/node-exporter
 
@@ -29,7 +31,7 @@ teardown() {
   heal_all
   in_env_sh "systemctl stop xinit-stub.service 2>/dev/null
     rm -rf /etc/systemd/system/xinit-stub.service $STUB_DIR /var/lib/xinit /run/xinit /etc/xinit
-    rm -rf /var/cache/xinit /var/lib/prometheus
+    rm -rf /var/cache/xinit /var/lib/prometheus $LOG_DIR /etc/logrotate.d/xinit-test-other
     rm -f /root/xinit-test-password
     systemctl daemon-reload; systemctl reset-failed 2>/dev/null; true"
   # A JVM started with the options of a test is started again without them.
@@ -354,6 +356,68 @@ as_job() { in_env setpriv --reuid=xinit --regid=xinit --init-groups "$@"; }
   # The JVM says so itself when it takes them.
   in_env_sh "journalctl -u $XT_UNIT --since @$start -o cat | grep -qF 'Picked up JDK_JAVA_OPTIONS: -Dxinit.test=present'"
   [ "$(in_env_sh "tr '\\0' ' ' </proc/$(jvm_pid)/cmdline")" = "$before" ]
+}
+
+@test "S-SETUP-04 a log file of XWiki is rotated by logrotate as the owner of its directory, and never twice" {
+  local log="$LOG_DIR/catalina.out" entry=/etc/logrotate.d/xinit-default.conf owner inode size
+  # A JVM whose output goes to a file writes it in a directory of its user.
+  owner="$(in_env_sh "ps -o user= -p $(jvm_pid)" | tr -d ' ')"
+  [ "$owner" != root ]
+  in_env_sh "mkdir -p $LOG_DIR && chown $owner: $LOG_DIR && chmod 755 $LOG_DIR &&
+    setpriv --reuid=$owner --regid=$owner --clear-groups sh -c 'seq 1 2000 >$log'"
+  inode="$(in_env stat -c %i "$log")"
+  size="$(in_env stat -c %s "$log")"
+  logrotate_errors() { in_env_sh "logrotate -d /etc/logrotate.conf 2>&1 | grep -c '^error' || true"; }
+  entry_change() { json "''.join(f['change'] for f in d['files'] if f['path'] == '$entry')"; }
+  [ "$(logrotate_errors)" = 0 ]
+
+  conf "LOG_SOURCE=file:$log"
+  xinit setup --format json
+  [ "$status" -eq 0 ]
+  [ "$(entry_change)" = create ]
+  [ "$(in_env stat -c '%U %a' "$entry")" = "root 644" ]
+  [ "$(logrotate_errors)" = 0 ]
+
+  # A rotation: the file the JVM holds open is emptied, not replaced, and its copy is not root's.
+  in_env logrotate -f "$entry"
+  [ "$(in_env stat -c '%i %s %U' "$log")" = "$inode 0 $owner" ]
+  [ "$(in_env stat -c '%s %U' "$log.1")" = "$size $owner" ]
+
+  # Again: nothing changes.
+  xinit setup --format json
+  [ "$(entry_change)" = unchanged ]
+
+  # Someone gives the same file to logrotate: xinit takes its own entry back.
+  # With a mode: logrotate ignores a file that others can write.
+  in_env_sh "umask 022; printf '%s\\n' '$LOG_DIR/*.out {' '  su $owner $owner' '  weekly' '  copytruncate' '}' >/etc/logrotate.d/xinit-test-other"
+  [ "$(logrotate_errors)" != 0 ]
+  xinit setup --format json
+  [ "$status" -eq 0 ]
+  [ "$(entry_change)" = remove ]
+  run ! in_env test -e "$entry"
+  [ "$(logrotate_errors)" = 0 ]
+
+  # And adds none while logrotate has one.
+  xinit setup --format json
+  [ -z "$(entry_change)" ]
+  run ! in_env test -e "$entry"
+
+  # Without the other entry it comes back.
+  in_env rm -f /etc/logrotate.d/xinit-test-other
+  xinit setup --format json
+  [ "$(entry_change)" = create ]
+
+  # The log file of the package of Tomcat has an entry of its own: xinit's is not moved there.
+  if in_env test -e /etc/logrotate.d/tomcat10; then
+    in_env_sh "umask 027; touch /var/log/tomcat10/catalina.out"
+    xinit -o LOG_SOURCE=file:/var/log/tomcat10/catalina.out setup --format json
+    [ "$status" -eq 0 ]
+    [ "$(entry_change)" = remove ]
+    [ "$(logrotate_errors)" = 0 ]
+  fi
+  xinit setup --undo --format json
+  [ "$status" -eq 0 ]
+  run ! in_env test -e "$entry"
 }
 
 @test "S-REPORT-06 root's report is stored by the user of the job, who owns the state" {

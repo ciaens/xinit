@@ -234,6 +234,7 @@ DESIGN.md's statuses and exit codes: 0 ok, 1 warn, 2 crit, 3 unknown.
 | S-SETUP-02 | 2 | `setup` with `JVM_OPTS_APPEND`, restart | the JVM has `JDK_JAVA_OPTIONS` and says it picked it up; its command line is the same as before |
 | S-SETUP-03 | 2 | `setup`, healthy | the job runs at once and a minute later, as `xinit`; every check could tell (`ok`), the db login included; root's `maint` writes as `xinit` |
 | S-SETUP-03 | 2 | `setup`, a page that always answers 503 | XWiki is restarted through the path unit, with a thread dump; the `xinit` user cannot run `systemctl restart`; a request by another name does nothing; the content of a request is not read |
+| S-SETUP-04 | 4 | `setup` with `LOG_SOURCE=file:` on a log file in a directory of the user of the JVM | an entry for logrotate; a rotation empties the file without replacing it, and its copy belongs to that user; no entry when logrotate already has one for the file, and the one of xinit is removed when another appears; `--undo` removes it |
 | S-WARMUP-01 | 2 | `WARMUP_URLS` with two URLs | both answered after a restart, and after a crash (journal) |
 | S-SEC-01 | 2 | `setup`, several runs | state and credentials are for their owner only; the database password is in the credentials file and nowhere else xinit wrote, and never in `/proc/*/cmdline` |
 | S-MULTI-01 | 2 | a second instance whose "wiki" is a stub HTTP service | each has its job and its state; the stub failing gets the stub alone restarted; a maintenance and an undo of one leave the other |

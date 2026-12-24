@@ -172,6 +172,11 @@
 # JDK_JAVA_OPTIONS, which the java launcher reads. No double quote and no backslash.
 #JVM_OPTS_APPEND=
 
+# When LOG_SOURCE names a log file (file:PATH), as the catalina.out of a Tomcat that is not the
+# one of a package, `xinit setup` makes logrotate rotate it every day, and keep this many. 0:
+# nothing is given to logrotate.
+#LOG_ROTATE_KEEP=14
+
 # The first requests after each start of XWiki, separated by spaces: one per wiki of a farm. A
 # path is taken under BASE_URL. Empty: the page of the http check.
 #WARMUP_URLS=

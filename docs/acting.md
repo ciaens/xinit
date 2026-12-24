@@ -33,6 +33,7 @@ What it writes:
 | `xinit-warmup@<instance>.service` | the first requests after each start of XWiki |
 | `/etc/xinit/credentials/<instance>.pgpass` or `.my.cnf` | the password of the db check, from `hibernate.cfg.xml`; 0600, owned by `xinit` |
 | `<PROM_TEXTFILE_DIR>/xinit-<instance>.prom` | with `PROM_TEXTFILE_DIR`: a link to the metrics of the job ([metrics.md](metrics.md)) |
+| `/etc/logrotate.d/xinit-<instance>.conf` | with `LOG_SOURCE=file:`: what makes logrotate rotate that log file, see [below](#the-log-file-of-xwiki) |
 | `/etc/xinit/setup/<instance>.manifest` | the list of all this, for `--undo` |
 
 - Run it again after a change of the configuration or of the installation: it updates what
@@ -58,6 +59,42 @@ What it writes:
 - `JVM_OPTS_APPEND` is passed in `JDK_JAVA_OPTIONS`, which the `java` launcher reads itself: it
   works the same for Tomcat, xjetty and a WAR. It applies at the next start of XWiki. An option on
   the command line of the JVM wins over the same one there: setup warns about an `-Xmx` in both.
+
+### The log file of XWiki
+
+The packages of XWiki log to the journal, which systemd keeps to a size. A Tomcat installed by
+hand writes the output of its JVM in a file, `catalina.out`, which nothing rotates: in the end
+it fills the disk. When `LOG_SOURCE` names a log file (`LOG_SOURCE=file:/opt/tomcat/logs/catalina.out`),
+setup gives it to logrotate:
+
+```
+/opt/tomcat/logs/catalina.out {
+    su tomcat tomcat
+    daily
+    rotate 14
+    copytruncate
+    compress
+    delaycompress
+    missingok
+    notifempty
+}
+```
+
+- **Every day, 14 kept**: `LOG_ROTATE_KEEP` is how many. With `0`, setup gives logrotate
+  nothing, and removes what it gave.
+- **`copytruncate`**: the JVM keeps its file open, so logrotate copies it, then empties it.
+  XWiki is not restarted. What the JVM writes between the copy and the emptying is lost.
+- **`su`**: when the directory of the log is not root's alone, logrotate works there as its
+  owner and its group. Root writes nothing in it.
+- **Never twice**: logrotate refuses a file that two entries name, and says so every day. Setup
+  asks logrotate what it already rotates (`logrotate -d`, which changes nothing): it adds
+  nothing for a file that has an entry, as the `catalina.out` of the Debian package of Tomcat,
+  and removes its own when another one appears.
+- Setup writes nothing, and warns, when logrotate is not installed, when `/etc/logrotate.d` is
+  not root's alone, when the directory of the log is root's but others can write in it, and
+  when the path has a space, a quote or a wildcard, which a logrotate file reads in its own way.
+- Nothing of this is for containers: `xinit setup` is for a host with systemd, and the official
+  image of XWiki rotates its own log.
 
 ### How the job works without root
 

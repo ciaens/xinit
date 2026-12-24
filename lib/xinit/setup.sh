@@ -34,10 +34,14 @@
 #   - the credentials file of the db check, from XWiki's own configuration;
 #   - with PROM_TEXTFILE_DIR, a link there to the metrics, which the job writes in a directory of
 #     its own;
+#   - when LOG_SOURCE names a log file, a file that makes logrotate rotate it;
 #   - a manifest of all this, which `xinit setup --undo` removes.
 
 # JVM options to add to the unit that runs XWiki, as -Xmx2g or a Java agent.
 xinit_config_define JVM_OPTS_APPEND ""
+# How many rotated logs logrotate keeps, one a day, of the log file that LOG_SOURCE names.
+# 0: xinit gives logrotate nothing to rotate.
+xinit_config_define LOG_ROTATE_KEEP 14
 
 # The user the periodic job runs as.
 XINIT_SERVICE_USER=xinit
@@ -220,6 +224,81 @@ _xinit_setup_jvm_options() {
     XINIT_SETUP_WARNINGS+=("-Xmx is already on the command line of the JVM, where it wins over JVM_OPTS_APPEND: change it where it is set")
   fi
   XINIT_SETUP_JVM="Environment=\"JDK_JAVA_OPTIONS=${options//%/"$percent"}\""
+}
+
+# _xinit_setup_logrotate: add to the plan the file that makes logrotate rotate the log file of
+# XWiki, when LOG_SOURCE names one: a JVM whose output goes to a file, as catalina.out, fills
+# the disk in the end. Nothing is planned, and a warning says why, when the file cannot be
+# rotated safely, or when logrotate rotates it already.
+_xinit_setup_logrotate() {
+  local root="${XINIT_ROOT:-}" source="${XINIT_LAYOUT[LOG_SOURCE]-}" keep file dir names line
+  local conf target out su="" seen=false duplicate=false ours=false
+  # A logrotate file reads a space, a quote and a wildcard in its own way.
+  local re_path='^(/[A-Za-z0-9_+.-]+)+$' re_names='^[a-z_][a-z0-9_-]* [a-z_][a-z0-9_-]*$'
+  keep="$(xinit_config_number LOG_ROTATE_KEEP)" ||
+    xinit_die "LOG_ROTATE_KEEP has to be a number: ${XINIT_CFG[LOG_ROTATE_KEEP]-}"
+  [[ "$source" == file:/* ]] && [ "$keep" -gt 0 ] || return 0
+  file="${source#file:}"
+  conf="$root/etc/logrotate.d"
+  target="$conf/xinit-$XINIT_INSTANCE.conf"
+  if [[ ! "$file" =~ $re_path ]] || [[ "$file/" == */../* ]] || [[ "$file/" == */./* ]]; then
+    XINIT_SETUP_WARNINGS+=("the log file of LOG_SOURCE is not rotated: a logrotate file takes a path of letters, digits and _ + . - only")
+    return 0
+  fi
+  if ! command -v logrotate >/dev/null 2>&1 || [ ! -d "$conf" ]; then
+    XINIT_SETUP_WARNINGS+=("nothing rotates $file: logrotate is not installed")
+    return 0
+  fi
+  if ! xinit_dir_is_roots "$conf"; then
+    XINIT_SETUP_WARNINGS+=("nothing rotates $file: ${conf#"$root"} is not a directory that root alone can write in")
+    return 0
+  fi
+  dir="${file%/*}"
+  dir="$root${dir:-/}"
+  if [ ! -d "$dir" ]; then
+    XINIT_SETUP_WARNINGS+=("nothing rotates $file: its directory does not exist")
+    return 0
+  fi
+  # In the directory of another user, logrotate works as that user: root writes nothing there.
+  if ! xinit_dir_is_roots "$dir"; then
+    names="$(stat -L -c '%U %G' -- "$dir" 2>/dev/null)" || names=""
+    if [[ ! "$names" =~ $re_names ]] || [ "${names%% *}" = root ]; then
+      XINIT_SETUP_WARNINGS+=("nothing rotates $file: its directory is not root's alone, and has no owner that logrotate could work as")
+      return 0
+    fi
+    su="
+    su $names"
+  fi
+  # What logrotate does already, in its own words: its debug mode reads its configuration and
+  # changes nothing. A file that two entries name is an error for it, every day. The entry of
+  # an earlier setup is not another one, when it is for this file.
+  if [ -f "$target" ] && grep -qxF -- "$file {" "$target" 2>/dev/null; then
+    ours=true
+  fi
+  out="$(logrotate -d -- "$root/etc/logrotate.conf" 2>&1)" || true
+  while IFS= read -r line; do
+    case "$line" in
+      "considering log $file") seen=true ;;
+      *"duplicate log entry for $file") duplicate=true ;;
+    esac
+  done < <(printf '%s\n' "$out")
+  if [ "$duplicate" = true ] || { [ "$seen" = true ] && [ "$ours" = false ]; }; then
+    XINIT_SETUP_WARNINGS+=("logrotate already rotates $file: xinit adds nothing")
+    return 0
+  fi
+  _xinit_setup_file "$target" 0644 "" 0 \
+    "# Written by 'xinit setup' for the instance $XINIT_INSTANCE. Removed by 'xinit setup --undo'.
+# The log file of XWiki, which its JVM keeps open: it is copied, then emptied. What the JVM
+# writes between the two is lost.
+$file {$su
+    daily
+    rotate $keep
+    copytruncate
+    compress
+    delaycompress
+    missingok
+    notifempty
+}"
 }
 
 # _xinit_setup_root_dir <path>: a directory that root alone can write in: the only kind where
@@ -535,6 +614,7 @@ TimeoutStartSec=$((warmup_timeout + 60))
 $sandbox"
 
   _xinit_setup_credentials
+  _xinit_setup_logrotate
   _xinit_setup_notify_files
   _xinit_setup_metrics_link
   _xinit_setup_check_self
@@ -718,6 +798,7 @@ _xinit_setup_removable() {
   case "$path" in
     *..*) return 1 ;;
     "$root/etc/systemd/system/"* | "$root/etc/sysusers.d/xinit.conf") ;;
+    "$root/etc/logrotate.d/xinit-$XINIT_INSTANCE.conf") ;;
     "${XINIT_CONF_DIR:-/etc/xinit}/credentials/"*) ;;
     *) return 1 ;;
   esac
